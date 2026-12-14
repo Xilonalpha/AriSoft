@@ -1,0 +1,6 @@
+EVA v0.7 — adaptive anonymous cloud router
+History: up to 12 text messages, 12000 characters; no system messages or image attachments forwarded. Cloud consent now covers conversation history, not just last message.
+Measured successful request latency (in-memory EWMA), temporary per-model failure cooldown, provider cooldown, bounded attempts (3/provider, 6 total), asynchronous cancellable HTTP and cancellation on consent revocation. No paid routes. No automatic network retries.
+Static inspection only; Android build and live API calls not validated. No native offline inference added. Cancellation cannot retract already transmitted data. No GitHub changes.
+
+Consent reset required for expanded history scope.

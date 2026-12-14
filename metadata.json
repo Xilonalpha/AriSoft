@@ -1,0 +1,8 @@
+{
+  "name": "AriSoft",
+  "description": "AriSoft — asistent AI Android cu rutare cloud gratuită și integrare experimentală GGUF offline, voce și instrumente de automatizare.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
