@@ -224,115 +224,48 @@ class OsOrchestratorEngine(private val context: Context) {
         val directIntent = pm.getLaunchIntentForPackage(queryNameOrPackage)
         if (directIntent != null) {
             directIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(directIntent)
-            return true
+            return runCatching { context.startActivity(directIntent); true }.getOrDefault(false)
         }
 
-        val match = getInstalledApps().firstOrNull {
+        if (queryNameOrPackage.isBlank()) return false
+        val match = getInstalledApps().filter {
             it.appName.contains(queryNameOrPackage, ignoreCase = true) ||
                 it.packageName.contains(queryNameOrPackage, ignoreCase = true)
-        } ?: return false
+        }.singleOrNull() ?: return false
 
         val intent = pm.getLaunchIntentForPackage(match.packageName) ?: return false
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        context.startActivity(intent)
-        return true
+        return runCatching { context.startActivity(intent); true }.getOrDefault(false)
     }
 
     // ── 3. WHATSAPP DIRECT MESSAGING ──────────────────────────────
     fun sendWhatsAppMessage(recipient: String, message: String): String {
         val cleanRecipient = recipient.trim()
-        val cleanMessage = message.trim().ifBlank { "Salut!" }
-
-        // Copiem mereu mesajul si in clipboard ca backup instant
-        runCatching { writeClipboard("WhatsApp AriSoft", cleanMessage) }
-
-        // 1. Verificam daca destinatarul contine un numar de telefon sau il cautam in Agenda
-        val resolvedPhone = extractPhoneNumber(cleanRecipient) ?: lookupContactPhoneByName(cleanRecipient)
-        val encodedText = Uri.encode(cleanMessage)
-
+        val cleanMessage = message.trim()
+        if (cleanRecipient.isBlank() || cleanMessage.isBlank()) return "Destinatarul și mesajul sunt obligatorii."
+        val phone = extractPhoneNumber(cleanRecipient) ?: lookupContactPhoneByName(cleanRecipient)
+            ?: return "Destinatarul nu a fost identificat unic. Specifică numărul internațional."
         return try {
-            if (!resolvedPhone.isNullOrBlank()) {
-                val waUri = Uri.parse("https://api.whatsapp.com/send?phone=$resolvedPhone&text=$encodedText")
-                val intent = Intent(Intent.ACTION_VIEW, waUri).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    setPackage("com.whatsapp")
-                }
-                val launchedDirect = runCatching {
-                    context.startActivity(intent)
-                    true
-                }.getOrDefault(false)
-
-                if (!launchedDirect) {
-                    val fallbackIntent = Intent(Intent.ACTION_VIEW, waUri).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    }
-                    context.startActivity(fallbackIntent)
-                }
-
-                // Daca Serviciul de Accesibilitate AriSoft este activ, apasa automat butonul Trimite (Send)
-                engineScope.launch {
-                    delay(1800)
-                    AriSoftAccessibilityService.instance?.clickNodeMatching("send", "trimite", "expediază")
-                }
-
-                "✅ **[WhatsApp Direct • AriSoft]** Am deschis conversația WhatsApp cu **$cleanRecipient** ($resolvedPhone) și am pregătit mesajul:\n" +
-                    "💬 *„$cleanMessage”*\n" +
-                    (if (AriSoftAccessibilityService.isServiceConnected.value) "⚡ Auto-Send prin Viziune Ecran este activat și apasă automat pe butonul Trimite!"
-                    else "📋 Mesajul este deja completat în câmpul WhatsApp (și copiat în Clipboard).")
-            } else {
-                // Destinatarul este un nume (fara numar gasit in agenda locala) -> deschidem WhatsApp cu mesajul precompletat + cautare automata prin Accessibility
-                val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                    type = "text/plain"
-                    putExtra(Intent.EXTRA_TEXT, cleanMessage)
-                    setPackage("com.whatsapp")
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                val launchedApp = runCatching {
-                    context.startActivity(sendIntent)
-                    true
-                }.getOrDefault(false)
-
-                if (!launchedApp) {
-                    val uriIntent = Intent(
-                        Intent.ACTION_VIEW,
-                        Uri.parse("https://api.whatsapp.com/send?text=$encodedText")
-                    ).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    }
-                    context.startActivity(uriIntent)
-                }
-
-                engineScope.launch {
-                    delay(1400)
-                    val acc = AriSoftAccessibilityService.instance
-                    if (acc != null && cleanRecipient.isNotBlank()) {
-                        acc.clickNodeMatching("search", "caută", "cauta", cleanRecipient)
-                        delay(500)
-                        acc.inputTextInFocusedOrFirstEditable(cleanRecipient)
-                        delay(700)
-                        acc.clickNodeMatching(cleanRecipient)
-                        delay(700)
-                        acc.clickNodeMatching("send", "trimite")
-                    }
-                }
-
-                "✅ **[WhatsApp Direct • AriSoft]** Am deschis **WhatsApp** pentru destinatarul **$cleanRecipient** cu mesajul precompletat:\n" +
-                    "💬 *„$cleanMessage”*\n" +
-                    "• Dacă contactul **$cleanRecipient** apare pe ecran, modul Viziune Ecran îl selectează și trimite mesajul automat."
-            }
+            val uri = Uri.parse("https://api.whatsapp.com/send?phone=$phone&text=${Uri.encode(cleanMessage)}")
+            context.startActivity(Intent(Intent.ACTION_VIEW, uri).apply {
+                setPackage("com.whatsapp")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            })
+            "Solicitare de deschidere WhatsApp pentru $cleanRecipient. Mesaj pregătit; trimiterea nu este confirmată."
         } catch (e: Exception) {
-            "⚠️ Nu am putut lansa aplicația WhatsApp direct (${e.message}), dar am copiat mesajul *„$cleanMessage”* pentru **$cleanRecipient** în Clipboard!"
+            "WhatsApp indisponibil: ${e.message}"
         }
     }
 
     private fun extractPhoneNumber(input: String): String? {
+        if (!input.trim().matches(Regex("[+0-9 ()-]+"))) return null
         val digits = input.filter { it.isDigit() }
-        if (digits.length < 9) return null
+        if (digits.length !in 9..15) return null
         return when {
             digits.startsWith("07") && digits.length == 10 -> "4$digits" // Romania +407...
             digits.startsWith("407") -> digits
-            else -> digits
+            input.trim().startsWith("+") -> digits
+            else -> null
         }
     }
 
@@ -344,13 +277,14 @@ class OsOrchestratorEngine(private val context: Context) {
                 ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
                 ContactsContract.CommonDataKinds.Phone.NUMBER
             )
-            val selection = "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} LIKE ?"
-            val args = arrayOf("%$name%")
+            val selection = "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} = ?"
+            val args = arrayOf(name)
             context.contentResolver.query(uri, projection, selection, args, null)?.use { cursor ->
-                if (cursor.moveToFirst()) {
-                    val rawNumber = cursor.getString(1) ?: return null
-                    extractPhoneNumber(rawNumber)
-                } else null
+                val numbers = mutableSetOf<String>()
+                while (cursor.moveToNext()) {
+                    cursor.getString(1)?.let { extractPhoneNumber(it) }?.let { numbers.add(it) }
+                }
+                numbers.singleOrNull()
             }
         } catch (_: Exception) {
             null
@@ -359,7 +293,8 @@ class OsOrchestratorEngine(private val context: Context) {
 
     // ── 4. YOUTUBE MUSIC & VIDEO DIRECT PLAYBACK ──────────────────
     fun playOnYouTube(query: String): String {
-        val cleanQuery = query.trim().ifBlank { "muzică relaxantă 2026" }
+        val cleanQuery = query.trim()
+        if (cleanQuery.isBlank()) return "Specifică videoclipul sau melodia."
         val encoded = Uri.encode(cleanQuery)
 
         return try {
@@ -400,30 +335,7 @@ class OsOrchestratorEngine(private val context: Context) {
                 }
             }
 
-            // Daca serviciul de accesibilitate este activ, apasam automat pe primul videoclip din rezultate!
-            engineScope.launch {
-                delay(2200)
-                val acc = AriSoftAccessibilityService.instance
-                if (acc != null) {
-                    val clicked = acc.clickNodeMatching(
-                        cleanQuery.split(" ").firstOrNull() ?: cleanQuery,
-                        "play",
-                        "redă",
-                        "video"
-                    )
-                    if (!clicked) {
-                        val metrics = context.resources.displayMetrics
-                        acc.performTap(metrics.widthPixels * 0.5f, metrics.heightPixels * 0.35f)
-                    }
-                }
-            }
-
-            "🎵 **[YouTube Music & Video • AriSoft]** Am deschis **YouTube** și am pornit căutarea/redarea pentru:\n" +
-                "▶️ **„$cleanQuery”**\n" +
-                (if (AriSoftAccessibilityService.isServiceConnected.value)
-                    "⚡ Viziunea în timp real este activă și selectează automat primul videoclip pentru redare instantanee!"
-                else
-                    "💡 Rezultatele pentru **„$cleanQuery”** sunt afișate pe ecran gata de redare.")
+            "YouTube: solicitare de căutare/redare pentru „$cleanQuery”. Redarea efectivă nu este confirmată."
         } catch (e: Exception) {
             "⚠️ Eroare la deschiderea YouTube: ${e.message}"
         }
@@ -474,10 +386,10 @@ class OsOrchestratorEngine(private val context: Context) {
                     }
                 } else {
                     appendLine()
-                    appendLine("🎮 **Mod Fereastră OpenGL / Unity / Vulkan Detectat:** Jocul randează direct pe suprafață grafică 3D. AriSoft folosește **Viziunea pe Pixeli (`takeScreenshot`)** pentru a vedea butoanele din meniu (PLAY / START / BATTLE) și obstacolele din joc!")
+                    appendLine("🎮 **Arbore UI gol:** Tehnologia de randare și conținutul vizual nu pot fi deduse din această observație.")
                 }
             } else {
-                appendLine("• **Fereastră Activă Curentă:** Aplicația AriSoft Companion (`${context.packageName}`)")
+                appendLine("• **Fereastră Activă Curentă:** Necunoscută (serviciu indisponibil)")
                 if (evaInternalScreenContext.isNotBlank()) {
                     appendLine()
                     appendLine("📋 **Conținut Vizibil pe Ecranul Curent AriSoft:**")
@@ -490,7 +402,7 @@ class OsOrchestratorEngine(private val context: Context) {
             val mpAnalysis = MediaProjectionVisionEngine.latestVisionAnalysis.value
             appendLine()
             appendLine("📡 **[MediaProjection API & AI Vision Game Analyzer]:**")
-            appendLine("• **Captură MediaProjection 60-FPS:** ${if (MediaProjectionVisionEngine.isMediaProjectionActive.value) "🟢 ACTIVĂ (${MediaProjectionVisionEngine.framesCapturedCount.value} cadre procesate)" else "🟡 Standby (Folosește Pixel Screenshot / Apasă „Activează MediaProjection” în OS Control)"}")
+            appendLine("• **Captură MediaProjection:** ${if (MediaProjectionVisionEngine.isMediaProjectionActive.value) "🟢 ACTIVĂ (${MediaProjectionVisionEngine.framesCapturedCount.value} cadre procesate)" else "🟡 Standby (Folosește Pixel Screenshot / Apasă „Activează MediaProjection” în OS Control)"}")
             appendLine("• **Stare Joc Detectată:** **${mpAnalysis.gameState.displayName}**")
             appendLine("• **Bare de Viață & Resurse (HUD):** HP Jucător **${mpAnalysis.healthBars.playerHpPercent.toInt()}%** • HP Inamic/Boss **${mpAnalysis.healthBars.enemyOrBossHpPercent.toInt()}%** • Scut/Nitro/Elixir **${mpAnalysis.healthBars.secondaryBarPercent.toInt()}%**")
             if (mpAnalysis.detectedButtons.isNotEmpty()) {
@@ -504,7 +416,7 @@ class OsOrchestratorEngine(private val context: Context) {
                 appendLine("• **Conținut Clipboard Curent:** „$clipPreview”")
             }
             if (_isGameBotRunning.value) {
-                appendLine("• **Autopilot Jocuri:** 🟢 ACTIV (${_activeGameMode.value.displayName}, ${_gameBotActionsCount.value} acțiuni executate)")
+                appendLine("• **Autopilot Jocuri:** 🟢 ACTIV (${_activeGameMode.value.displayName}, ${_gameBotActionsCount.value} încercări neconfirmate)")
             }
         }.trim()
 
