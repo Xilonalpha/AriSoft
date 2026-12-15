@@ -239,22 +239,26 @@ class OsOrchestratorEngine(private val context: Context) {
     }
 
     // ── 3. WHATSAPP DIRECT MESSAGING ──────────────────────────────
-    fun sendWhatsAppMessage(recipient: String, message: String): String {
+    suspend fun sendWhatsAppMessage(recipient: String, message: String, send: Boolean = false): String {
         val cleanRecipient = recipient.trim()
         val cleanMessage = message.trim()
         if (cleanRecipient.isBlank() || cleanMessage.isBlank()) return "Destinatarul și mesajul sunt obligatorii."
-        val phone = extractPhoneNumber(cleanRecipient) ?: lookupContactPhoneByName(cleanRecipient)
+        val phone = extractPhoneNumber(cleanRecipient) ?: withContext(Dispatchers.IO) { lookupContactPhoneByName(cleanRecipient) }
             ?: return "Destinatarul nu a fost identificat unic. Specifică numărul internațional."
-        return try {
-            val uri = Uri.parse("https://api.whatsapp.com/send?phone=$phone&text=${Uri.encode(cleanMessage)}")
-            context.startActivity(Intent(Intent.ACTION_VIEW, uri).apply {
-                setPackage("com.whatsapp")
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            })
-            "Solicitare de deschidere WhatsApp pentru $cleanRecipient. Mesaj pregătit; trimiterea nu este confirmată."
-        } catch (e: Exception) {
-            "WhatsApp indisponibil: ${e.message}"
+        val uri = Uri.parse("https://api.whatsapp.com/send?phone=$phone&text=${Uri.encode(cleanMessage)}")
+        val opened = listOf("com.whatsapp", "com.whatsapp.w4b").firstOrNull { pkg ->
+            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri).setPackage(pkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
+        } ?: return "WhatsApp indisponibil."
+        if (send) {
+            repeat(20) {
+                delay(250)
+                val submitted = withContext(Dispatchers.Main) {
+                    AriSoftAccessibilityService.instance?.sendVerifiedWhatsAppDraft(opened, phone, cleanMessage) == true
+                }
+                if (submitted) return "Am apăsat Trimite în conversația verificată. Livrarea nu este confirmată."
+            }
         }
+        return "Mesaj pregătit; NU a fost trimis automat. Apasă Trimite în WhatsApp."
     }
 
     private fun extractPhoneNumber(input: String): String? {
