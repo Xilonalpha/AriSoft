@@ -10,7 +10,8 @@ internal class NeuralCaptureSession(
     private val onProbability: (Float) -> Unit,
     private val onFailure: (Exception) -> Unit,
     private val onSpeechEvent: (SpeechActivityGate.Event) -> Unit = {},
-    private val requireEchoCancellation: Boolean = false
+    private val requireEchoCancellation: Boolean = false,
+    private val onClosed: () -> Unit = {}
 ) : AutoCloseable {
     private val app = context.applicationContext
     private val running = AtomicBoolean(false)
@@ -65,6 +66,7 @@ internal class NeuralCaptureSession(
                 if (running.get()) onFailure(e)
             } finally {
                 running.set(false)
+                onClosed()
             }
         }, "AriSoft-NeuralCapture").start()
     }
