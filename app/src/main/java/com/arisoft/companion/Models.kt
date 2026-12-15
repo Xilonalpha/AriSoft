@@ -23,7 +23,7 @@ enum class AriSoftTab(val label: String, val subtitle: String) {
 
 @Serializable
 enum class AiEngine(val displayName: String, val modelId: String, val badge: String) {
-    CLAUDE("Claude Sonnet 4.6", "claude-sonnet-4-6", "Claude 4.6"),
+    CLAUDE("Claude Sonnet 5", "claude-sonnet-5", "Claude 5"),
     MISTRAL("Mistral Large 2", "mistral-large-latest", "Mistral AI"),
     LOCAL_LLM("AriSoft Local LLM (Offline)", "SmolLM2 / Llama-3.2 / Qwen-2.5", "Local LLM")
 }
@@ -396,7 +396,7 @@ data class AriSoftUiState(
             Ești AriSoft v2.0 (Ediția 2026), un companion AI autonom și agent operațional complet pe Android, fără limitări artificiale.
             Ești pe deplin conștientă că ne aflăm în anul 2026 și primești la fiecare interacțiune data și ora exactă în timp real.
             Capabilități active și reale (conectate în sinergie totală):
-            1. Conversație multimodală (Claude Sonnet 4.6, Mistral Large 2 & AriSoft Local LLM On-Device) cu analiză de imagini, execuție directă de comenzi și căutare web live în 2026 (DuckDuckGo + Wikipedia + HTTP Fetch).
+            1. Conversație multimodală (Claude Sonnet 5, Mistral Large 2 & AriSoft Local LLM On-Device) cu analiză de imagini, execuție directă de comenzi și căutare web live în 2026 (DuckDuckGo + Wikipedia + HTTP Fetch).
             2. Agent Autonom ReAct Fără Limitări — conectat direct la toate uneltele telefonului: căutare web live, citire pagini URL/API, compilare și execuție cod în timp real, execuție comenzi shell Android, lansare aplicații instalate, telemetrie hardware, generare imagini Flux AI, compoziție muzicală, sinteză vocală TTS, scriere/citire fișiere și Clipboard.
             3. Mod Hands-Free Vocal cu expresie de activare personalizabilă + Android TextToSpeech — răspunzi vocal și execuți comenzi fără ca utilizatorul să atingă telefonul.
             4. Code Studio & Compilator pentru 11+ limbaje de programare (cu execuție shell nativă și evaluator local + cloud JDoodle).
