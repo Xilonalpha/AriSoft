@@ -596,7 +596,7 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
 
         // 3. MESAJE PE WHATSAPP ("scrie pe whatsapp lui Andrei: ...", "trimite mesaj pe whatsapp...")
         com.arisoft.companion.engines.JarvisCommunication.whatsapp(trimmed)?.let { message ->
-            return osOrchestratorEngine.sendWhatsAppMessage(message.recipient, message.body) to null
+            return osOrchestratorEngine.sendWhatsAppMessage(message.recipient, message.body, send = Regex("^(trimite|send|invia)(?:-i)? ", RegexOption.IGNORE_CASE).containsMatchIn(trimmed)) to null
         }
 
         // 4. YOUTUBE & MUZICĂ PE YOUTUBE ("deschide youtube și pune...", "pune pe youtube...", "pune muzică...")
