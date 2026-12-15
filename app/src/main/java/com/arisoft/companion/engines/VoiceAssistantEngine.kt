@@ -48,6 +48,7 @@ class VoiceAssistantEngine(
     private var speechRecognizer: SpeechRecognizer? = null
     // Experimental; enable only after acoustic validation on the target device.
     var neuralBargeInEnabled = false
+    var speechLanguageTag: String? = null
     private val bargeIn = BargeInController(context, onInterrupted = {
         if (isEnabled && isPausedForTtsSpeaking) onBargeIn()
     }, onFailure = { error ->
@@ -177,7 +178,7 @@ class VoiceAssistantEngine(
         if (cleaned.isEmpty()) return
 
         // Deduplicare: prevenim dubla execuție dacă SpeechRecognizer trimite același rezultat de 2 ori
-        val normalized = cleaned.lowercase(Locale("ro", "RO")).replace(Regex("\\s+"), " ")
+        val normalized = cleaned.lowercase(Locale.ROOT).replace(Regex("\\s+"), " ")
         val now = SystemClock.elapsedRealtime()
         if (!forceDirectCommand && normalized == lastRecognizedNormalized && (now - lastRecognizedTimestampMs) < 1600L) {
             return
@@ -277,8 +278,8 @@ class VoiceAssistantEngine(
 
                 val recognizerIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ro-RO")
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "ro-RO")
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, speechLanguageTag ?: Locale.getDefault().toLanguageTag())
+                    
                     putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                     putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
                     putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
