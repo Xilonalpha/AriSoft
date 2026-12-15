@@ -89,7 +89,6 @@ class SwarmMeshManager(private val context: Context) {
 
         appendLog("Descoperirea nodurilor a pornit (fără inferență distribuită). Nod local: ${_localCapability.value.deviceName} (Scor=${"%.2f".format(_localCapability.value.computeScore())})")
         recomputeExecutionPlan()
-        _pipelineStatus.value = "Descoperire experimentală; transport și inferență indisponibile."
     }
 
     fun stopSwarm() {
@@ -117,17 +116,30 @@ class SwarmMeshManager(private val context: Context) {
         totalLayers: Int = 32,
         hiddenDim: Int = 512,
         ramPerLayerMb: Long = 64L
-    ): DistributedExecutionPlan {
-        val nodes = getAllClusterNodes()
-        val plan = loadBalancer.createExecutionPlan(
-            sessionId = UUID.randomUUID().toString().take(8),
-            modelName = modelName,
-            totalLayers = totalLayers,
-            hiddenDim = hiddenDim,
-            ramPerLayerMb = ramPerLayerMb,
-            allNodes = nodes
-        )
+    ): DistributedExecutionPlan? {
         _currentPlan.value = null
+        if (!_isRunning.value) return null
+        val nodes = getAllClusterNodes()
+        val plan = try {
+            loadBalancer.createExecutionPlan(
+                sessionId = UUID.randomUUID().toString().take(8),
+                modelName = modelName,
+                totalLayers = totalLayers,
+                hiddenDim = hiddenDim,
+                ramPerLayerMb = ramPerLayerMb,
+                allNodes = nodes
+            )
+        } catch (e: IllegalArgumentException) {
+            val status = "Descoperire activă; plan indisponibil: ${e.message}"
+            if (_isRunning.value && _pipelineStatus.value != status) {
+                _pipelineStatus.value = status
+                appendLog(status)
+            }
+            return null
+        }
+        if (_isRunning.value) {
+            _pipelineStatus.value = "Plan estimativ posibil; transport și inferență indisponibile."
+        }
         return plan
     }
 
