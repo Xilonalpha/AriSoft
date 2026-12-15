@@ -86,6 +86,7 @@ googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.W
 // This makes it easy to add them back in the future if needed.
 dependencies {
   implementation(project(":llama-kt"))
+  implementation("com.github.k2-fsa:sherpa-onnx:v1.12.38")
   implementation("com.microsoft.onnxruntime:onnxruntime-android:1.32.0")
   implementation(platform(libs.androidx.compose.bom))
   // implementation(platform(libs.firebase.bom))
