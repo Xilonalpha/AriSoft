@@ -128,6 +128,14 @@ class OfflineLlmEngine(private val context: Context) {
 
     }
 
+    suspend fun installedModelSizes(): Map<String, Long> = withContext(Dispatchers.IO) {
+        val installer = GgufInstaller(context)
+        AVAILABLE_MODELS.mapNotNull { model ->
+            val size = try { installer.installedSize(model.id) } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
+            size?.let { model.id to it }
+        }.toMap()
+    }
+
     private val _isLoaded = MutableStateFlow(false)
     val isLoaded: StateFlow<Boolean> = _isLoaded.asStateFlow()
     private val _currentModel = MutableStateFlow(AVAILABLE_MODELS.first().id)
