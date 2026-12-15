@@ -105,7 +105,8 @@ class OfflineLlmEngine(private val context: Context) {
                             "sqrt" -> sqrt(x)
                             "sin" -> sin(Math.toRadians(x))
                             "cos" -> cos(Math.toRadians(x))
-                            "ln", "log" -> ln(x)
+                            "ln" -> ln(x)
+                            "log" -> log10(x)
                             else -> return Double.NaN
                         }
                     } else {
@@ -131,7 +132,7 @@ class OfflineLlmEngine(private val context: Context) {
     val isLoaded: StateFlow<Boolean> = _isLoaded.asStateFlow()
     private val _currentModel = MutableStateFlow(AVAILABLE_MODELS.first().id)
     val currentModel: StateFlow<String> = _currentModel.asStateFlow()
-    private val _loadProgress = MutableStateFlow("Runtime local nativ neinstalat")
+    private val _loadProgress = MutableStateFlow("Model local neîncărcat")
     val loadProgress: StateFlow<String> = _loadProgress.asStateFlow()
     private val _tokensPerSecond = MutableStateFlow(0f)
     val tokensPerSecond: StateFlow<Float> = _tokensPerSecond.asStateFlow()
@@ -156,9 +157,12 @@ class OfflineLlmEngine(private val context: Context) {
     }
     private suspend fun load(id: String, download: Boolean) {
         check(!closed)
-        if (loadedId == id && engine != null) return
+        if (loadedId == id && engine != null) {
+            _isLoaded.value = _currentModel.value == id
+            return
+        }
         _isLoaded.value = false
-        engine?.free(); engine = null; loadedId = null
+        val previous = engine; engine = null; loadedId = null; previous?.free()
         val file = GgufInstaller(context).obtain(id, download) { _loadProgress.value = it }
         _loadProgress.value = "Încărcare GGUF în memorie"
         val next = LlamaEngine()
@@ -180,15 +184,21 @@ class OfflineLlmEngine(private val context: Context) {
         lock.withLock {
             try {
                 _tokensPerSecond.value = 0f
+                require(prompt.isNotBlank()) { "Prompt gol" }
+                require(prompt.length <= 3000) { "Prompt prea lung pentru limita locală configurată" }
                 load(_currentModel.value, false)
                 val runtime = checkNotNull(engine)
                 val messages = mutableListOf(ChatMessage("system", systemPrompt.take(1000)))
                 val history = conversationHistory.filter { it.role != MessageRole.SYSTEM }.takeLast(6)
                 val prior = if (history.lastOrNull()?.let { it.role == MessageRole.USER && it.content == prompt } == true) history.dropLast(1) else history
                 prior.forEach { messages.add(ChatMessage(if (it.role == MessageRole.USER) "user" else "assistant", it.content.take(600))) }
-                messages.add(ChatMessage("user", prompt.take(3000)))
+                messages.add(ChatMessage("user", prompt))
                 val out = StringBuilder()
-                runtime.chat(messages, SamplingParams(nPredict = 256)).collect { out.append(it) }
+                runtime.chat(messages, SamplingParams(nPredict = 256)).collect {
+                    currentCoroutineContext().ensureActive()
+                    check(!closed) { "Runtime închis" }
+                    out.append(it)
+                }
                 check(!closed) { "Runtime închis" }
                 check(out.isNotBlank()) { "Modelul nu a generat text" }
                 Result.success("[Local GGUF: ${loadedId}]\n${out.toString().trim()}")
