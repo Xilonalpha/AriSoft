@@ -94,6 +94,30 @@ data class GameVisualAnalysis(
 )
 
 class AriSoftAccessibilityService : AccessibilityService() {
+ fun sendVerifiedWhatsAppDraft(expectedPackage:String,phone:String,body:String):Boolean {
+  val root=rootInActiveWindow?:return false
+  try {
+   val pkg=root.packageName?.toString()?:return false
+   if(pkg!=expectedPackage || pkg !in setOf("com.whatsapp","com.whatsapp.w4b"))return false
+   if(getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked)return false
+   fun nodes(id:String)=root.findAccessibilityNodeInfosByViewId("$pkg:id/$id").orEmpty()
+   val headers=nodes("conversation_contact_name")
+   val drafts=nodes("entry")
+   val buttons=nodes("send")
+   try {
+    val header=headers.singleOrNull()?:return false
+    val draft=drafts.singleOrNull()?:return false
+    val button=buttons.singleOrNull()?:return false
+    if(!header.refresh()||!draft.refresh()||!button.refresh())return false
+    if(!WhatsAppHeader.matchesNumber(phone,header.text,header.contentDescription))return false
+    if(!header.isVisibleToUser||!draft.isVisibleToUser||!draft.isEditable||draft.isPassword||draft.text?.toString()!=body)return false
+    if(!button.isVisibleToUser||!button.isEnabled||!button.isClickable||button.packageName?.toString()!=pkg)return false
+    return button.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+   }finally{(headers+drafts+buttons).forEach{it.recycle()}}
+  }finally{root.recycle()}
+ }
+
+
 
     companion object {
         @Volatile
