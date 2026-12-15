@@ -231,29 +231,30 @@ class OfflineLlmEngine(private val context: Context) {
         val budget = (memory.availMem - memory.threshold - file.length()).coerceAtLeast(0L) / 2
         val estimated = if (kvBytes != null) (budget / kvBytes).toInt().coerceAtLeast(minOf(2048, maxContext)) else minOf(2048, maxContext)
         val desired = minOf(maxContext, estimated)
-        val next = LlamaEngine()
-        try {
-            val gpu = next.availableBackends().any { it.type == "gpu" || it.type == "igpu" }
-            val layers = if (gpu) metadata?.blockCount?.coerceIn(0L, Int.MAX_VALUE.toLong())?.toInt() ?: 0 else 0
-            val attempts = listOf(layers to desired, 0 to desired, layers to minOf(2048, desired), 0 to minOf(2048, desired)).distinct()
-            var failure: IllegalStateException? = null
-            var loaded = false
-            for ((offload, ctx) in attempts) {
+        val probe = LlamaEngine()
+        val gpu = try { probe.availableBackends().any { it.type == "gpu" || it.type == "igpu" } } finally { probe.free() }
+        val layers = if (gpu) metadata?.blockCount?.coerceIn(0L, Int.MAX_VALUE.toLong())?.toInt() ?: 0 else 0
+        val attempts = listOf(layers to desired, 0 to desired, layers to minOf(2048, desired), 0 to minOf(2048, desired)).distinct()
+        var failure: IllegalStateException? = null
+        var successful: LlamaEngine? = null
+        for ((offload, ctx) in attempts) {
+            currentCoroutineContext().ensureActive()
+            val candidate = LlamaEngine()
+            try {
+                _loadProgress.value = "Încărcare GGUF: context $ctx, straturi GPU solicitate $offload"
+                candidate.load(path = file.absolutePath, nGpuLayers = offload, nCtx = ctx, nThreads = 0)
                 currentCoroutineContext().ensureActive()
-                try {
-                    _loadProgress.value = "Încărcare GGUF: context $ctx, straturi GPU solicitate $offload"
-                    next.load(path = file.absolutePath, nGpuLayers = offload, nCtx = ctx, nThreads = 0)
-                    loadedContext = ctx
-                    loaded = true
-                    break
-                } catch (e: IllegalStateException) {
-                    failure = e
-                    next.free()
-                }
+                check(!closed) { "Runtime închis" }
+                loadedContext = ctx
+                successful = candidate
+                break
+            } catch (e: Throwable) {
+                runCatching { candidate.free() }
+                if (e !is IllegalStateException || closed) throw e
+                failure = e
             }
-            if (!loaded) throw failure ?: IllegalStateException("Încărcare eșuată")
-        } catch (e: Throwable) { runCatching { next.free() }; throw e }
-        if (closed) { next.free(); error("Runtime închis") }
+        }
+        val next = successful ?: throw failure ?: IllegalStateException("Încărcare eșuată")
         engine = next; loadedId = id
         _isLoaded.value = _currentModel.value == id
         _loadProgress.value = "Model GGUF încărcat — backend raportat: ${next.activeBackend()}"
