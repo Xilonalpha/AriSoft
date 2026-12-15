@@ -1511,12 +1511,10 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun handleHandsFreeWakeWord() {
         stopMediaPlayerOnly()
-        _state.update {
-            it.copy(
-                voiceLastResponse = "Da, te ascult! Spune comanda ta..."
-            )
-        }
-        val spoke = ttsEngine.speak("Da, te ascult!", "wake_ack")
+        val locale = voiceEngine.speechLanguageTag ?: voiceEngine.detectedLanguage.value ?: java.util.Locale.getDefault().toLanguageTag()
+        val (ackLocale, acknowledgement) = com.arisoft.companion.engines.VoiceAcknowledgement.resolve(locale)
+        _state.update { it.copy(voiceLastResponse = acknowledgement) }
+        val spoke = ttsEngine.selectSpeechLanguage(ackLocale) && ttsEngine.speak(acknowledgement, "wake_ack")
         if (!spoke) {
             voiceEngine.triggerImmediateCommandListening()
         }
