@@ -61,11 +61,11 @@ class AriSoftRepository(private val context: Context) {
     }
 
     val webSearchFlow: Flow<Boolean> = context.evaDataStore.data.map { prefs ->
-        prefs[KEY_WEB_SEARCH] ?: true
+        prefs[KEY_WEB_SEARCH] ?: false
     }
 
     val autoGenesisFlow: Flow<Boolean> = context.evaDataStore.data.map { prefs ->
-        prefs[KEY_AUTO_GENESIS] ?: true
+        prefs[KEY_AUTO_GENESIS] ?: false
     }
 
     val apiKeysFlow: Flow<StoredApiKeys> = context.evaDataStore.data.map { prefs ->
@@ -101,37 +101,9 @@ class AriSoftRepository(private val context: Context) {
         runCatching { json.decodeFromString<List<GeneratedMedia>>(raw) }.getOrDefault(emptyList())
     }
 
-    private fun defaultApiKeys(): StoredApiKeys {
-        fun clean(v: String): String =
-            if (v.isBlank() || v.startsWith("YOUR_") || v.startsWith("MY_")) "" else v
+    private fun defaultApiKeys(): StoredApiKeys = StoredApiKeys()
 
-        return StoredApiKeys(
-            anthropicKey = clean(com.example.BuildConfig.ANTHROPIC_API_KEY),
-            mistralKey = clean(com.example.BuildConfig.MISTRAL_API_KEY),
-            jdoodleClientId = clean(com.example.BuildConfig.JDOODLE_CLIENT_ID),
-            jdoodleClientSecret = clean(com.example.BuildConfig.JDOODLE_CLIENT_SECRET),
-            elevenLabsKey = clean(com.example.BuildConfig.ELEVENLABS_API_KEY),
-            replicateKey = clean(com.example.BuildConfig.REPLICATE_API_KEY),
-            stabilityKey = clean(com.example.BuildConfig.STABILITY_API_KEY),
-            runwayKey = clean(com.example.BuildConfig.RUNWAY_API_KEY),
-            sunoKey = clean(com.example.BuildConfig.SUNO_API_KEY)
-        )
-    }
-
-    private fun defaultMemories(): List<MemoryEntry> = listOf(
-        MemoryEntry(
-            key = "arhitectura_eva1",
-            value = "AriSoft v2.0 integrează 9 sisteme AI autonome: Chat Multimodal, Agent ReAct, Code Studio, Multimedia Studio, Swarm Mesh 5-Faze, Quantum Context Zero-UI, Offline LLM WebGPU, OS Orchestrator și Auto-Genesis.",
-            category = MemoryCategory.FACT,
-            importance = 0.95f
-        ),
-        MemoryEntry(
-            key = "limba_preferata",
-            value = "Română — explicații tehnice clare, structurate și exemple de cod complete.",
-            category = MemoryCategory.USER_PREF,
-            importance = 0.9f
-        )
-    )
+    private fun defaultMemories(): List<MemoryEntry> = emptyList()
 
     private fun defaultCodeProjects(): List<CodeProject> = listOf(
         CodeProject(
