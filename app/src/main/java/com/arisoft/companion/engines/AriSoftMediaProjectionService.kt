@@ -67,9 +67,9 @@ data class DetectedGameUiButton(
 )
 
 data class DetectedHealthAndResourceBars(
-    val playerHpPercent: Float = 100f,
-    val enemyOrBossHpPercent: Float = 100f,
-    val secondaryBarPercent: Float = 100f, // Scut / Armură / Elixir / Nitro
+    val playerHpPercent: Float = -1f,
+    val enemyOrBossHpPercent: Float = -1f,
+    val secondaryBarPercent: Float = -1f, // Scut / Armură / Elixir / Nitro
     val isLowHealthCritical: Boolean = false,
     val playerBarDetected: Boolean = false,
     val enemyBarDetected: Boolean = false,
@@ -186,7 +186,7 @@ object MediaProjectionVisionEngine {
             }
         }
         val oldGrid = prevLumaGrid
-        var lumaDiff = 0.03f
+        var lumaDiff = -1f
         if (oldGrid != null && oldGrid.size == lumaGrid.size) {
             var sum = 0f
             for (i in lumaGrid.indices) {
@@ -219,89 +219,22 @@ object MediaProjectionVisionEngine {
         }
 
         // 5. DETERMINARE COORDONATE RECOMANDATE ȘI DIRECTIVĂ AI VISION
-        val (recommendedPoint, actionLabel, directive) = when (gameState) {
-            DetectedVisionGameState.LOW_HEALTH_CRITICAL -> {
-                val target = if (healBtn != null) {
-                    healBtn.centerX to healBtn.centerY
-                } else if (isLand) {
-                    (dispW * 0.74f) to (dispH * 0.88f) // Zona tipică Medkit în PUBG / CODM / RPG
-                } else {
-                    (dispW * 0.22f) to (dispH * 0.84f)
-                }
-                Triple(
-                    target,
-                    "Activare Medkit / Vindecare / Eschivă (HP ${healthBars.playerHpPercent.roundToInt()}%)",
-                    "🚨 AI Vision: Barele de viață indică HP Critic (${healthBars.playerHpPercent.roundToInt()}%). Se activează vindecarea/adăpostul la (${target.first.toInt()}, ${target.second.toInt()})."
-                )
-            }
-            DetectedVisionGameState.POPUP_OR_REWARD_DIALOG -> {
-                val pt = (closePopupBtn?.centerX ?: (dispW * 0.90f)) to (closePopupBtn?.centerY ?: (dispH * 0.14f))
-                Triple(
-                    pt,
-                    "Închidere Pop-up / Colectare Recompensă",
-                    "👁️ AI Vision: Fereastră Pop-up detectată pe ecran. Se apasă butonul „X / Close” la (${pt.first.toInt()}, ${pt.second.toInt()})."
-                )
-            }
-            DetectedVisionGameState.MAIN_MENU_LOBBY -> {
-                val btn = startPlayBtn ?: buttons.maxByOrNull { it.confidence }
-                val pt = (btn?.centerX ?: (dispW * 0.84f)) to (btn?.centerY ?: (dispH * 0.84f))
-                Triple(
-                    pt,
-                    btn?.label ?: "Apăsare PLAY / START MECI",
-                    "🎯 AI Vision: Stare Lobby/Meniu identificată. Butonul „${btn?.label ?: "START"}” localizat la (${pt.first.toInt()}, ${pt.second.toInt()})."
-                )
-            }
-            DetectedVisionGameState.VICTORY_OR_DEFEAT_SCREEN -> {
-                val btn = continueBtn ?: startPlayBtn
-                val pt = (btn?.centerX ?: (dispW * 0.50f)) to (btn?.centerY ?: (dispH * 0.84f))
-                Triple(
-                    pt,
-                    "Continuare / Meci Nou (Continue)",
-                    "🏆 AI Vision: Ecran de final meci detectat. Se apasă „Continue / Play Again” la (${pt.first.toInt()}, ${pt.second.toInt()})."
-                )
-            }
-            DetectedVisionGameState.LOADING_TRANSITION -> {
-                val pt = (dispW * 0.50f) to (dispH * 0.50f)
-                Triple(
-                    pt,
-                    "Așteptare încărcare nivel / Tap to Continue",
-                    "⏳ AI Vision: Jocul încarcă harta/meciul. Se monitorizează apariția HUD-ului."
-                )
-            }
-            DetectedVisionGameState.ACTIVE_GAMEPLAY_COMBAT -> {
-                val btn = attackBtn ?: buttons.firstOrNull()
-                val pt = (btn?.centerX ?: (dispW * 0.86f)) to (btn?.centerY ?: (dispH * 0.74f))
-                Triple(
-                    pt,
-                    "Gameplay Activ (${activeMode.displayName}) • HP ${healthBars.playerHpPercent.roundToInt()}%",
-                    "⚡ AI Vision: HUD Gameplay activ (HP Jucător: ${healthBars.playerHpPercent.roundToInt()}%, Inamic/Obiectiv: ${healthBars.enemyOrBossHpPercent.roundToInt()}%, Resurse/Nitro: ${healthBars.secondaryBarPercent.roundToInt()}%)."
-                )
-            }
-        }
-
-        // 6. GENERARE THUMBNAIL BASE64 ȘI PAYLOAD STRUCTURAT PENTRU MODELUL AI VISION
+        // Color/region heuristics are not verified semantic detections.
+        val recommendedPoint: Pair<Float, Float>? = null
+        val actionLabel = "Nicio acțiune confirmată"
+        val directive = "Analiză euristică experimentală; nu autorizează gesturi automate."
         val base64Thumb = encodeThumbnailBase64(bitmap)
-        val payloadJson = buildString {
-            append("{")
-            append("\"source\":\"$sourceName\",")
-            append("\"game\":\"${activeGameTitle.ifBlank { "ExternalMobileGame" }}\",")
-            append("\"mode\":\"${activeMode.name}\",")
-            append("\"resolution\":\"${dispW}x${dispH}\",")
-            append("\"orientation\":\"${if (isLand) "LANDSCAPE" else "PORTRAIT"}\",")
-            append("\"gameState\":\"${gameState.name}\",")
-            append("\"playerHpPercent\":${healthBars.playerHpPercent.roundToInt()},")
-            append("\"enemyHpPercent\":${healthBars.enemyOrBossHpPercent.roundToInt()},")
-            append("\"secondaryResourcePercent\":${healthBars.secondaryBarPercent.roundToInt()},")
-            append("\"lowHealthAlert\":${healthBars.isLowHealthCritical},")
-            append("\"buttons\":[")
-            buttons.take(6).forEachIndexed { index, b ->
-                if (index > 0) append(",")
-                append("{\"type\":\"${b.category.name}\",\"label\":\"${b.label}\",\"x\":${b.centerX.toInt()},\"y\":${b.centerY.toInt()},\"conf\":${"%.2f".format(b.confidence)}}")
-            }
-            append("],")
-            append("\"recommendedAction\":{\"label\":\"$actionLabel\",\"x\":${recommendedPoint.first.toInt()},\"y\":${recommendedPoint.second.toInt()}}")
-            append("}")
-        }
+        val payloadJson = org.json.JSONObject().apply {
+            put("source", sourceName)
+            put("game", activeGameTitle)
+            put("mode", activeMode.name)
+            put("experimental", true)
+            put("gameStateHypothesis", gameState.name)
+            put("playerHpPercent", if (healthBars.playerBarDetected) healthBars.playerHpPercent else org.json.JSONObject.NULL)
+            put("enemyHpPercent", if (healthBars.enemyBarDetected) healthBars.enemyOrBossHpPercent else org.json.JSONObject.NULL)
+            put("secondaryResourcePercent", if (healthBars.secondaryBarPercent >= 0f) healthBars.secondaryBarPercent else org.json.JSONObject.NULL)
+            put("recommendedAction", org.json.JSONObject.NULL)
+        }.toString()
 
         val analysis = MediaProjectionVisionAnalysis(
             timestamp = System.currentTimeMillis(),
@@ -311,7 +244,7 @@ object MediaProjectionVisionEngine {
             isLandscape = isLand,
             gameState = gameState,
             healthBars = healthBars,
-            detectedButtons = buttons,
+            detectedButtons = emptyList(),
             recommendedTapTarget = recommendedPoint,
             recommendedActionLabel = actionLabel,
             aiVisionModelPromptPayload = payloadJson,
@@ -357,7 +290,7 @@ object MediaProjectionVisionEngine {
                 Triple(topLeftHp.first, true, "HUD Stânga-Sus")
             bottomCenterHp.second > 0.18f ->
                 Triple(bottomCenterHp.first, true, "HUD Jos-Centru")
-            else -> Triple(88f, false, "HUD Standard")
+            else -> Triple(-1f, false, "Necunoscut")
         }
 
         // 2. Bara de Viață Inamic / Boss / Scor Adversar (Sus-Centru: x: 30%..70%, y: 3%..14%)
@@ -380,9 +313,9 @@ object MediaProjectionVisionEngine {
             targetColorMode = BarColorMode.SECONDARY_BLUE_PURPLE_GOLD
         )
 
-        val clampedPlayerHp = playerHpPct.coerceIn(5f, 100f)
-        val clampedEnemyHp = if (enemyTopBar.second > 0.15f) enemyTopBar.first.coerceIn(5f, 100f) else 100f
-        val clampedSecondary = if (secondaryBar.second > 0.15f) secondaryBar.first.coerceIn(10f, 100f) else 85f
+        val clampedPlayerHp = if (playerDetected) playerHpPct.coerceIn(0f, 100f) else -1f
+        val clampedEnemyHp = if (enemyTopBar.second > 0.15f) enemyTopBar.first.coerceIn(0f, 100f) else -1f
+        val clampedSecondary = if (secondaryBar.second > 0.15f) secondaryBar.first.coerceIn(0f, 100f) else -1f
 
         return DetectedHealthAndResourceBars(
             playerHpPercent = clampedPlayerHp,
