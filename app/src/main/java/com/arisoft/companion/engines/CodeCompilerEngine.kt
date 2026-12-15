@@ -56,6 +56,9 @@ class CodeCompilerEngine(
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
+        .callTimeout(45, TimeUnit.SECONDS)
+        .followRedirects(false)
+        .followSslRedirects(false)
         .build()
 
     // ── Executa cod prin JDoodle API sau sandbox-ul local inteligent ──
@@ -89,16 +92,17 @@ class CodeCompilerEngine(
                 .post(body)
                 .build()
 
-            val response = client.newCall(httpReq).execute()
-            val raw = response.body?.string() ?: ""
+            val (httpCode, raw) = client.newCall(httpReq).execute().use { response ->
+                response.code to response.peekBody(1024L * 1024).string()
+            }
             val elapsed = System.currentTimeMillis() - startTime
 
-            if (!response.isSuccessful) {
-                return@withContext executeLocalSandbox(code, language, stdin, startTime)
+            if (httpCode !in 200..299) {
+                return@withContext CodeExecutionResult(output = "", error = "JDoodle HTTP $httpCode", exitCode = 1, executionTimeMs = elapsed, memoryUsedKb = 0L)
             }
 
             val parsed = json.decodeFromString(JDoodleResponse.serializer(), raw)
-            val isError = parsed.error != null || (parsed.statusCode != null && parsed.statusCode != 200)
+            val isError = parsed.error != null || parsed.statusCode != 200
 
             CodeExecutionResult(
                 output = if (isError) "" else (parsed.output ?: ""),
@@ -107,8 +111,10 @@ class CodeCompilerEngine(
                 executionTimeMs = elapsed,
                 memoryUsedKb = parsed.memory?.toLongOrNull() ?: 0L
             )
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
-            executeLocalSandbox(code, language, stdin, startTime)
+            CodeExecutionResult(output = "", error = "Execuție JDoodle neconfirmată: ${e.javaClass.simpleName}", exitCode = 1, executionTimeMs = System.currentTimeMillis() - startTime, memoryUsedKb = 0L)
         }
     }
 
@@ -276,16 +282,18 @@ class CodeCompilerEngine(
         val messages = listOf(Message(role = MessageRole.USER, content = prompt))
         val result = routeAiRequest(aiEngine, messages, systemPrompt)
 
-        return result.map { raw ->
+        return result.mapCatching { raw ->
+            require(raw.contains("EXPLICATIE:") && raw.contains("COD_REPARAT:")) { "Format răspuns invalid" }
             val explanation = raw.substringAfter("EXPLICATIE:", "")
                 .substringBefore("COD_REPARAT:").trim()
-                .ifBlank { "Am analizat sintaxa și am corectat expresiile din cod." }
+                .ifBlank { "Cauza erorii nu a fost explicată de furnizor." }
             val fixedCode = raw.substringAfter("COD_REPARAT:", code)
                 .trim()
                 .removePrefix("```${language.name.lowercase()}")
                 .removePrefix("```")
                 .removeSuffix("```")
                 .trim()
+            require(fixedCode.isNotBlank()) { "Cod reparat absent" }
             Pair(explanation, fixedCode)
         }
     }
@@ -363,17 +371,17 @@ class CodeCompilerEngine(
         val messages = listOf(Message(role = MessageRole.USER, content = prompt))
         val result = routeAiRequest(aiEngine, messages, systemPrompt)
 
-        return result.map { raw ->
+        return result.mapCatching { raw ->
             val files = mutableMapOf<String, String>()
             val pattern = Regex("===FILE: (.+?)===\\n([\\s\\S]*?)===END_FILE===")
             pattern.findAll(raw).forEach { match ->
                 val filename = match.groupValues[1].trim()
                 val content = match.groupValues[2].trim()
+                require(filename.isNotBlank() && !filename.startsWith("/") && !filename.contains('\\') && filename.split('/').none { it == ".." || it == "." || it.isBlank() }) { "Cale proiect invalidă" }
+                require(filename !in files) { "Fișier duplicat" }
                 files[filename] = content
             }
-            if (files.isEmpty()) {
-                files["main.kt"] = raw
-            }
+            require(files.isNotEmpty()) { "Niciun fișier de proiect valid" }
             files
         }
     }
@@ -381,6 +389,9 @@ class CodeCompilerEngine(
     // ── Salveaza codul pe disc si returneaza fisierul ──────────────
     fun saveCodeToFile(code: String, filename: String): File {
         val dir = File(cacheDir, "eva_code").also { it.mkdirs() }
-        return File(dir, filename).also { it.writeText(code) }
+        require(filename.isNotBlank() && filename == File(filename).name && filename != "." && filename != "..") { "Nume fișier invalid" }
+        val target = File(dir, filename).canonicalFile
+        require(target.parentFile == dir.canonicalFile) { "Cale în afara directorului de cod" }
+        return target.also { it.writeText(code) }
     }
 }
