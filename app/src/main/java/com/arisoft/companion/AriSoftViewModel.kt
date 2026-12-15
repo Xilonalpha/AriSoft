@@ -1557,6 +1557,28 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
                 return@launch
             }
 
+            val nativeAction = com.arisoft.companion.engines.InternationalVoiceCommands.parse(command)
+            if (nativeAction != null) {
+                val value = when (nativeAction) {
+                    com.arisoft.companion.engines.InternationalVoiceCommands.Action.TIME ->
+                        java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT, java.util.Locale.forLanguageTag(spokenLocale)).format(java.util.Date())
+                    com.arisoft.companion.engines.InternationalVoiceCommands.Action.BATTERY ->
+                        osOrchestratorEngine.getDeviceTelemetry().batteryPercent.toString()
+                    else -> {
+                        val ok = runCatching {
+                            when (nativeAction) {
+                                com.arisoft.companion.engines.InternationalVoiceCommands.Action.WIFI -> osOrchestratorEngine.openSystemSettings("wifi")
+                                com.arisoft.companion.engines.InternationalVoiceCommands.Action.BLUETOOTH -> osOrchestratorEngine.openSystemSettings("bluetooth")
+                                else -> osOrchestratorEngine.openSystemSettings()
+                            }
+                        }.isSuccess
+                        if (ok) "ok" else "error"
+                    }
+                }
+                finishVoiceCommandWithSpeech(command, com.arisoft.companion.engines.InternationalVoiceCommands.reply(nativeAction, spokenLocale, value))
+                return@launch
+            }
+
             // 1. Verificăm comenzi rapide de Sistem / OS / Timp / Baterie / Navigare Ecrane
             when {
                 lower.contains("cât e ceasul") || lower.contains("ce oră") || lower.contains("ce dată") || lower.contains("în ce an") -> {
