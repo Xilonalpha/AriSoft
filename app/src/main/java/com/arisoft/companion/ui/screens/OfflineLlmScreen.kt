@@ -38,6 +38,8 @@ fun OfflineLlmScreen(
     val currentModel by engine.currentModel.collectAsState()
     val tps by engine.tokensPerSecond.collectAsState()
 
+    var installedSizes by remember { mutableStateOf<Map<String, Long>?>(null) }
+    LaunchedEffect(engine, isLoaded) { installedSizes = engine.installedModelSizes() }
     var prompt by remember { mutableStateOf("") }
     val isLocalActiveInChat = state.selectedEngine == AiEngine.LOCAL_LLM
 
@@ -159,7 +161,13 @@ fun OfflineLlmScreen(
                     Text(m.displayName, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     Text(m.description, color = AriSoftTextSecondary, fontSize = 11.sp)
                 }
-                Text(m.sizeGb, color = AriSoftCyan, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                val bytes = installedSizes?.get(m.id)
+                Text(when {
+                    selected && isLoaded -> "Încărcat"
+                    bytes != null -> "Instalat · ${"%.1f".format(bytes / 1048576.0)} MiB"
+                    installedSizes == null -> "Verificare…"
+                    else -> "Neinstalat / neverificat"
+                }, color = AriSoftCyan, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
             }
         }
 
