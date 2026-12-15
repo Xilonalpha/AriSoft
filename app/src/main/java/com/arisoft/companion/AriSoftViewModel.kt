@@ -18,7 +18,9 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
     private val repo = AriSoftRepository(app)
     private val anthropic = AnthropicApiService()
     private val mistral = MistralApiService()
-    private val agent = AutonomousAgentEngine(mistral, anthropic)
+    private val agent = AutonomousAgentEngine(mistral, anthropic) { prompt, system ->
+        offlineLlmEngine.generateOffline(prompt = prompt, systemPrompt = system)
+    }
     private val genesis = AutoGenesisEngine(mistral)
 
     // ── Cele 9 Sisteme Complete AriSoft + Voice Assistant + Android TTS ──
