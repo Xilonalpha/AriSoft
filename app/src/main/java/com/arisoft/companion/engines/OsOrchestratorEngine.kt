@@ -300,10 +300,26 @@ class OsOrchestratorEngine(private val context: Context) {
     }
 
     // ── 4. YOUTUBE MUSIC & VIDEO DIRECT PLAYBACK ──────────────────
-    fun playOnYouTube(query: String): String {
+    suspend fun playOnYouTube(query: String): String {
         val cleanQuery = query.trim()
         if (cleanQuery.isBlank()) return "Specifică videoclipul sau melodia."
         val encoded = Uri.encode(cleanQuery)
+
+        val supplied = runCatching { Uri.parse(cleanQuery) }.getOrNull()
+        val directId = when {
+            supplied?.scheme in listOf("https", "http") && supplied?.host == "youtu.be" -> supplied?.pathSegments?.singleOrNull()
+            supplied?.scheme in listOf("https", "http") && supplied?.host in listOf("www.youtube.com", "youtube.com", "m.youtube.com") && supplied?.path == "/watch" -> supplied?.getQueryParameter("v")
+            else -> null
+        }?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{11}")) }
+        val id = directId ?: withContext(Dispatchers.IO) { YoutubeVideoLookup.first(encoded) }
+        if (id != null) {
+            val watch = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/watch?v=$id")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (runCatching { context.startActivity(Intent(watch).setPackage("com.google.android.youtube")) }.isSuccess ||
+                runCatching { context.startActivity(watch) }.isSuccess) {
+                return "YouTube: videoclip deschis. Redarea nu este confirmată."
+            }
+        }
+
 
         return try {
             // 1. Incercam mai intai intentul nativ MEDIA_PLAY_FROM_SEARCH catre aplicatia YouTube
