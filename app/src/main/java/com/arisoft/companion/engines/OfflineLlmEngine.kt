@@ -28,6 +28,12 @@ data class LocalModelInfo(
 class OfflineLlmEngine(private val context: Context) {
 
     companion object {
+        @Volatile private var sharedInstance: OfflineLlmEngine? = null
+        fun shared(context: Context): OfflineLlmEngine = synchronized(this) {
+            sharedInstance?.takeUnless { it.closed }
+                ?: OfflineLlmEngine(context.applicationContext).also { sharedInstance = it }
+        }
+
         val AVAILABLE_MODELS = listOf(
             LocalModelInfo("SmolLM2-360M-Instruct-Q4_K_M-GGUF", "SmolLM2 360M", "Neinstalat", "Model text GGUF"),
             LocalModelInfo("Qwen2.5-1.5B-Instruct-Q4_K_M-GGUF", "Qwen2.5 1.5B", "Neinstalat", "Model text GGUF")
