@@ -33,7 +33,8 @@ import java.util.Locale
 class VoiceAssistantEngine(
     private val context: Context,
     private val onWakeWordDetected: () -> Unit,
-    private val onCommandRecognized: (String) -> Unit
+    private val onCommandRecognized: (String) -> Unit,
+    private val onBargeIn: () -> Unit = {}
 ) {
     var wakePhrase: String = com.arisoft.companion.WakePhrase.DEFAULT
         set(value) {
@@ -45,6 +46,13 @@ class VoiceAssistantEngine(
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var speechRecognizer: SpeechRecognizer? = null
+    // Experimental; enable only after acoustic validation on the target device.
+    var neuralBargeInEnabled = false
+    private val bargeIn = BargeInController(context, onInterrupted = {
+        if (isEnabled && isPausedForTtsSpeaking) onBargeIn()
+    }, onFailure = { error ->
+        _statusNote.value = "Barge-in indisponibil: ${error.message}"
+    })
 
     private val _state = MutableStateFlow(VoiceAssistantState.OFF)
     val state: StateFlow<VoiceAssistantState> = _state.asStateFlow()
@@ -82,6 +90,7 @@ class VoiceAssistantEngine(
     fun setEnabled(enabled: Boolean, waitForWelcomeTts: Boolean = false) {
         mainHandler.removeCallbacksAndMessages(null)
         isEnabled = enabled
+        if (!enabled) mainHandler.post { bargeIn.disarm() }
         if (enabled) {
             consecutiveErrors = 0
             isAwaitingDirectCommandAfterWake = !requireWakeWord
@@ -127,6 +136,7 @@ class VoiceAssistantEngine(
         mainHandler.removeCallbacksAndMessages(null)
         mainHandler.post {
             stopInternalRecognizer()
+            if (isEnabled && isPausedForTtsSpeaking && neuralBargeInEnabled) bargeIn.arm()
         }
     }
 
@@ -218,6 +228,12 @@ class VoiceAssistantEngine(
         com.arisoft.companion.WakePhrase.commandAfter(text, wakePhrase) ?: text
 
     private fun startListeningLoop(forceRestart: Boolean = false) {
+        mainHandler.post {
+            bargeIn.disarm { startRecognizerAfterRelease(forceRestart) }
+        }
+    }
+
+    private fun startRecognizerAfterRelease(forceRestart: Boolean) {
         mainHandler.post {
             if (!isEnabled || isPausedForTtsSpeaking || _state.value == VoiceAssistantState.PROCESSING) {
                 return@post
@@ -390,6 +406,7 @@ class VoiceAssistantEngine(
         isPausedForTtsSpeaking = false
         mainHandler.removeCallbacksAndMessages(null)
         mainHandler.post {
+            bargeIn.disarm()
             stopInternalRecognizer()
         }
     }
