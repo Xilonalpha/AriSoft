@@ -55,7 +55,10 @@ fun OfflineLlmScreen(
     val tps by engine.tokensPerSecond.collectAsState()
 
     var installedSizes by remember { mutableStateOf<Map<String, Long>?>(null) }
-    LaunchedEffect(engine, isLoaded, catalog) { installedSizes = engine.installedModelSizes() }
+    
+    var deleteId by remember { mutableStateOf<String?>(null) }
+    var inventoryRevision by remember { mutableStateOf(0) }
+    LaunchedEffect(engine, isLoaded, catalog, inventoryRevision) { installedSizes = engine.installedModelSizes() }
     var prompt by remember { mutableStateOf("") }
     val isLocalActiveInChat = state.selectedEngine == AiEngine.LOCAL_LLM
 
@@ -187,6 +190,26 @@ fun OfflineLlmScreen(
                     else -> "Neinstalat / neverificat"
                 }, color = AriSoftCyan, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
             }
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { importScope.launch {
+                try { engine.unloadModel() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { importStatus = e.message ?: "Eliberare eșuată" }
+            } }) { Text("Eliberează RAM") }
+            OutlinedButton(onClick = { deleteId = currentModel }) { Text("Șterge model") }
+        }
+        deleteId?.let { id ->
+            AlertDialog(onDismissRequest = { deleteId = null }, title = { Text("Ștergi modelul?") },
+                text = { Text("Fișierul local și descărcările parțiale vor fi eliminate.") },
+                confirmButton = { TextButton(onClick = {
+                    deleteId = null
+                    importScope.launch {
+                        try { engine.deleteModel(id); inventoryRevision++; importStatus = "Model șters" }
+                        catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                        catch (e: Exception) { importStatus = e.message ?: "Ștergere eșuată"; inventoryRevision++ }
+                    }
+                }) { Text("Șterge") } },
+                dismissButton = { TextButton(onClick = { deleteId = null }) { Text("Anulează") } })
         }
 
         // ── Load Model Button + Progress ───────────────────────────
