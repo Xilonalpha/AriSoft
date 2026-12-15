@@ -15,7 +15,7 @@ internal class PcmRecognitionSession(
     private enum class State { NEW, ACTIVE, FINISHED, CLOSED }
     private var state = State.NEW
 
-    fun start(preRoll: ShortArray, languageTag: String = "ro-RO") {
+    fun start(preRoll: ShortArray, languageTag: String = java.util.Locale.getDefault().toLanguageTag()) {
         check(state == State.NEW)
         require(languageTag.isNotBlank())
         state = State.ACTIVE
