@@ -12,7 +12,8 @@ internal class NeuralCaptureSession(
     private val onSpeechEvent: (SpeechActivityGate.Event) -> Unit = {},
     private val requireEchoCancellation: Boolean = false,
     private val onClosed: () -> Unit = {},
-    private val onSpeechPreRoll: ((ShortArray) -> Unit)? = null
+    private val onSpeechPreRoll: ((ShortArray) -> Unit)? = null,
+    private val onLiveSpeechFrame: ((ShortArray) -> Unit)? = null
 ) : AutoCloseable {
     private val app = context.applicationContext
     private val running = AtomicBoolean(false)
@@ -41,6 +42,7 @@ internal class NeuralCaptureSession(
                                 val assembler = PcmFrameAssembler()
                                 val gate = SpeechActivityGate()
                                 val preRoll = onSpeechPreRoll?.let { PcmPreRollBuffer() }
+                                var speechActive = false
                                 val buffer = ShortArray(1024)
                                 while (running.get()) {
                                     val count = capture.readFrame(buffer)
@@ -52,10 +54,13 @@ internal class NeuralCaptureSession(
                                             if (running.get()) {
                                                 onProbability(p)
                                                 val event = gate.accept(p)
+                                                if (running.get() && speechActive) onLiveSpeechFrame?.invoke(frame.copyOf())
                                                 if (running.get() && event != SpeechActivityGate.Event.NONE) {
                                                     if (event == SpeechActivityGate.Event.START) {
+                                                        speechActive = true
                                                         preRoll?.let { onSpeechPreRoll?.invoke(it.snapshot()) }
                                                     }
+                                                    if (event == SpeechActivityGate.Event.END) speechActive = false
                                                     onSpeechEvent(event)
                                                 }
                                             }
