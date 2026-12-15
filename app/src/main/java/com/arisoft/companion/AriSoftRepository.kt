@@ -22,6 +22,7 @@ class AriSoftRepository(private val context: Context) {
     }
 
     companion object {
+        private val KEY_AGENT_TASKS = stringPreferencesKey("agent_tasks_v1")
         private val KEY_MEMORIES = stringPreferencesKey("memories_v2")
         private val KEY_SESSIONS = stringPreferencesKey("sessions_v2")
         private val KEY_SYSTEM_PROMPT = stringPreferencesKey("system_prompt_v2")
@@ -161,6 +162,18 @@ class AriSoftRepository(private val context: Context) {
             code = CodeLanguage.PYTHON.sampleCode
         )
     )
+
+    suspend fun loadAgentTasks(): List<AgentTask> {
+        val raw = context.evaDataStore.data.first()[KEY_AGENT_TASKS] ?: return emptyList()
+        return json.decodeFromString<List<AgentTask>>(decodeProtected(raw))
+    }
+
+    suspend fun saveAgentTask(task: AgentTask) {
+        context.evaDataStore.edit { prefs ->
+            val old = prefs[KEY_AGENT_TASKS]?.let { json.decodeFromString<List<AgentTask>>(decodeProtected(it)) } ?: emptyList()
+            prefs[KEY_AGENT_TASKS] = encryptKeys(json.encodeToString((listOf(task) + old.filterNot { it.id == task.id }).take(30)))
+        }
+    }
 
     suspend fun addMemory(entry: MemoryEntry) {
         context.evaDataStore.edit { prefs ->
