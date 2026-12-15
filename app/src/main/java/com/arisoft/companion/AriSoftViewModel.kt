@@ -1038,6 +1038,8 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
                             } else state.agentTasks
                         )
                     }
+                    val checkpoint = _state.value.currentTask
+                    if (checkpoint?.id == task.id) repo.saveAgentTask(checkpoint)
                 },
                 onMemoryCreated = { mem ->
                     viewModelScope.launch {
@@ -1063,7 +1065,7 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
             )
             _state.update { state ->
                 state.copy(
-                    currentTask = completed.copy(id = task.id),
+                    currentTask = completed.copy(id = task.id, createdAt = task.createdAt),
                     agentTasks = listOf(completed.copy(id = task.id)) + state.agentTasks.drop(1)
                 )
             }
@@ -1072,11 +1074,25 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
                 speakText(completed.finalResult, "agent_tts")
             }
           } catch (e: kotlinx.coroutines.CancellationException) {
+              kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                  val stopped = (_state.value.currentTask?.takeIf { it.id == task.id } ?: task)
+                      .copy(status = TaskStatus.FAILED, finalResult = "Mission interrupted; prior actions may have taken effect.")
+                  _state.update { state -> state.copy(currentTask = stopped, agentTasks = listOf(stopped) + state.agentTasks.filterNot { it.id == task.id }) }
+                  try { repo.saveAgentTask(stopped) } catch (failure: Exception) {
+                      _state.update { it.copy(error = "Mission checkpoint failed: ${failure.message}") }
+                  }
+              }
               throw e
           } catch (e: Exception) {
               _state.update { state ->
                   val failed = (state.currentTask ?: task).copy(status = TaskStatus.FAILED, finalResult = "Agent error: ${e.message}")
                   state.copy(currentTask = failed, agentTasks = listOf(failed) + state.agentTasks.drop(1))
+              }
+              val failed = _state.value.currentTask
+              if (failed?.id == task.id) {
+                  try { repo.saveAgentTask(failed) } catch (failure: Exception) {
+                      _state.update { it.copy(error = "Mission checkpoint failed: ${failure.message}") }
+                  }
               }
           }
         }
