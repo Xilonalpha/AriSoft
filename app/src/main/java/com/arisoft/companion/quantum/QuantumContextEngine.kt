@@ -377,9 +377,9 @@ class QuantumContextEngine(
         val wpm = computeTypingWpm()
         val errorRate = if (totalKeystrokes > 5) {
             (backspaceCount.toFloat() / totalKeystrokes.toFloat()).coerceIn(0f, 1f)
-        } else 0.04f
+        } else Float.NaN
 
-        val tremorIndex = (variance * 0.6f + gyroMagnitude * 0.4f).coerceIn(0f, 1f)
+        val tremorIndex = Float.NaN
 
         val stressScore = -1
         val fatigueScore = -1
@@ -462,6 +462,11 @@ class QuantumContextEngine(
         aiEngine: AiEngine = AiEngine.MISTRAL
     ) {
         precomputeJob?.cancel()
+        if (_state.value.confidencePercent < 0) {
+            _state.update { it.copy(isPrecomputing = false, precomputedResponse = "") }
+            _debugStats.update { it.copy(cachedAnswers = 0) }
+            return
+        }
         precomputeJob = scope.launch(Dispatchers.IO) {
             _state.update { it.copy(isPrecomputing = true) }
 
