@@ -111,6 +111,7 @@ class AutonomousAgentEngine(
                 - DEVICE_COMMAND: [exact command: set alarm at HH:mm, set timer for N minutes, increase volume, decrease volume, turn on flashlight, turn off flashlight, open calendar, navigate to destination, play music, pause music, next song, previous song]
                 - DEVICE_TELEMETRY: [citește bateria, RAM, stocare, CPU, rețea și aplicații]
                 - UI_OBSERVE: [inspect current interactive controls and exact resource IDs]
+                - UI_FILL: [AriSoft package | full resource ID | text; only own app, never passwords or credentials]
                 - UI_CLICK: [AriSoft package | full resource ID from current screen; only own app supported; never use for sensitive or destructive actions]
                 - SCREEN_VISION: [citește în timp real tot ce este vizibil pe ecranul telefonului]
                 - WHATSAPP_SEND: [destinatar | mesajul de trimis pe WhatsApp]
@@ -155,7 +156,7 @@ class AutonomousAgentEngine(
 
             val actionInput = rawDecision.substringAfter("ACTION_INPUT:", "").trim()
 
-            val validActions = setOf("PLAN", "SEARCH", "WEB_FETCH", "EXECUTE_CODE", "CODE", "SHELL_EXEC", "DEVICE_COMMAND", "DEVICE_TELEMETRY", "SCREEN_VISION", "UI_OBSERVE", "UI_CLICK", "WHATSAPP_SEND", "YOUTUBE_PLAY", "GAME_AUTOPILOT", "OPEN_APP", "OPEN_URL", "SYSTEM_SETTINGS", "GENERATE_IMAGE", "GENERATE_VIDEO", "GENERATE_MUSIC", "FILE_WRITE", "CLIPBOARD_WRITE", "MEMORIZE", "COMPLETE")
+            val validActions = setOf("PLAN", "SEARCH", "WEB_FETCH", "EXECUTE_CODE", "CODE", "SHELL_EXEC", "DEVICE_COMMAND", "DEVICE_TELEMETRY", "SCREEN_VISION", "UI_OBSERVE", "UI_FILL", "UI_CLICK", "WHATSAPP_SEND", "YOUTUBE_PLAY", "GAME_AUTOPILOT", "OPEN_APP", "OPEN_URL", "SYSTEM_SETTINGS", "GENERATE_IMAGE", "GENERATE_VIDEO", "GENERATE_MUSIC", "FILE_WRITE", "CLIPBOARD_WRITE", "MEMORIZE", "COMPLETE")
             if (action !in validActions || actionInput.isBlank() || (missionPlan == "No plan yet" && action != "PLAN") || (action != "COMPLETE" && !attempted.add(action to actionInput))) {
                 val reason = "Rejected invalid, empty or repeated action: $action. Choose a different valid action."
                 scratchpad.appendLine(reason)
@@ -242,6 +243,12 @@ class AutonomousAgentEngine(
                 }
 
                 "UI_OBSERVE" -> osEngine?.observeAgentUi() ?: "UI_OBSERVE_FAILED: OS unavailable"
+
+                "UI_FILL" -> {
+                    val parts = actionInput.split("|", limit = 3)
+                    if (parts.size != 3) "UI_FILL_FAILED: expected package, ID and text"
+                    else osEngine?.fillAgentField(parts[0].trim(), parts[1].trim(), parts[2].trim()) ?: "UI_FILL_FAILED: OS unavailable"
+                }
 
                 "UI_CLICK" -> {
                     val pkg = actionInput.substringBefore("|", "").trim()
