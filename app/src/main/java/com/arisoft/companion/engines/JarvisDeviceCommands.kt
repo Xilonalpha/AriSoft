@@ -10,6 +10,23 @@ import java.util.Locale
 internal class JarvisDeviceCommands(private val context: Context) {
     fun execute(raw: String): String? {
         val q = raw.trim().trimEnd('.', '!').lowercase(Locale.ROOT)
+        val volume = when (q) {
+            "crește volumul", "mareste volumul", "increase volume", "alza il volume" -> AudioManager.ADJUST_RAISE
+            "scade volumul", "redu volumul", "decrease volume", "abbassa il volume" -> AudioManager.ADJUST_LOWER
+            else -> null
+        }
+        if (volume != null) return runCatching {
+            val audio = context.getSystemService(AudioManager::class.java) ?: error("Audio unavailable")
+            if (audio.isVolumeFixed) return "Volume is fixed."
+            audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, volume, AudioManager.FLAG_SHOW_UI)
+            "Volume: ${audio.getStreamVolume(AudioManager.STREAM_MUSIC)}/${audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)}"
+        }.getOrElse { "Volume adjustment failed." }
+        val destination = Regex("^(?:navighează la|navigheaza la|du-mă la|navigate to|naviga verso|portami a) (.+)$", RegexOption.IGNORE_CASE).matchEntire(raw.trim())?.groupValues?.get(1)
+        if (!destination.isNullOrBlank()) return runCatching {
+            val uri = android.net.Uri.parse("geo:0,0?q=" + android.net.Uri.encode(destination))
+            context.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            "Map request opened."
+        }.getOrElse { "Map app unavailable." }
         val alarm = Regex("(?:setează alarma|seteaza alarma|pune alarma|set alarm|imposta la sveglia)(?: la| at| alle)? (\\d{1,2}):(\\d{2})").matchEntire(q)
         val timer = Regex("(?:setează|seteaza|pune|set|imposta) (?:un |a )?(?:timer|temporizator|cronometru) (?:de |for |di )?(\\d{1,5}) (secunde|seconds|secondi|minute|minutes|minuti|ore|hours)").matchEntire(q)
         val intent = when {
