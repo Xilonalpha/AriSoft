@@ -161,6 +161,7 @@ class VoiceAssistantEngine(
 
     // ── Procesează orice frază rostită (de la microfon sau simulator) ──
     fun handleRecognizedPhrase(rawPhrase: String, forceDirectCommand: Boolean = false) {
+        if (!forceDirectCommand && (!isEnabled || isPausedForTtsSpeaking)) return
         val cleaned = rawPhrase.trim()
         if (cleaned.isEmpty()) return
 
@@ -233,23 +234,15 @@ class VoiceAssistantEngine(
 
             if (!hasMicPermission) {
                 isListeningSessionActive = false
-                _state.value = if (isAwaitingDirectCommandAfterWake || !requireWakeWord) {
-                    VoiceAssistantState.LISTENING_COMMAND
-                } else {
-                    VoiceAssistantState.LISTENING_WAKE_WORD
-                }
+                _state.value = VoiceAssistantState.OFF
                 _statusNote.value = "Acordă permisiunea de Microfon sau folosește butoanele vocale rapide de mai jos."
                 return@post
             }
 
             if (!SpeechRecognizer.isRecognitionAvailable(context)) {
                 isListeningSessionActive = false
-                _state.value = if (isAwaitingDirectCommandAfterWake || !requireWakeWord) {
-                    VoiceAssistantState.LISTENING_COMMAND
-                } else {
-                    VoiceAssistantState.LISTENING_WAKE_WORD
-                }
-                _statusNote.value = "Mod Hands-Free Activ (folosește microfonul sau comenzile vocale rapide pe emulator)."
+                _state.value = VoiceAssistantState.OFF
+                _statusNote.value = "Recunoaștere vocală indisponibilă pe dispozitiv."
                 return@post
             }
 
@@ -290,14 +283,16 @@ class VoiceAssistantEngine(
                 speechRecognizer?.startListening(recognizerIntent)
             } catch (e: Exception) {
                 isListeningSessionActive = false
-                _statusNote.value = "Mod Hands-Free Activ (${e.localizedMessage ?: "ready"})"
+                _state.value = VoiceAssistantState.OFF
+                _statusNote.value = "Eroare pornire recunoaștere: ${e.localizedMessage ?: "necunoscută"}"
+                stopInternalRecognizer()
             }
         }
     }
 
     private val recognitionListener = object : RecognitionListener {
         override fun onReadyForSpeech(params: Bundle?) {
-            consecutiveErrors = 0
+            if (!isEnabled || isPausedForTtsSpeaking) return
             isListeningSessionActive = true
         }
 
@@ -319,7 +314,14 @@ class VoiceAssistantEngine(
         override fun onError(error: Int) {
             _rmsLevel.value = 0f
             isListeningSessionActive = false
+            if (!isEnabled || isPausedForTtsSpeaking) return
             consecutiveErrors++
+            _statusNote.value = "Eroare recunoaștere vocală ($error)"
+            if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS || consecutiveErrors >= 8) {
+                setEnabled(false)
+                _statusNote.value = "Recunoaștere oprită după eroare ($error). Reactivează microfonul după remediere."
+                return
+            }
 
             // Dacă eroarea este ERROR_RECOGNIZER_BUSY, distrugem instanța blocată înainte de următorul ciclu
             if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || consecutiveErrors >= 3) {
@@ -340,6 +342,8 @@ class VoiceAssistantEngine(
         override fun onResults(results: Bundle?) {
             _rmsLevel.value = 0f
             isListeningSessionActive = false
+            if (!isEnabled || isPausedForTtsSpeaking) return
+            consecutiveErrors = 0
             val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
             val best = matches?.firstOrNull()?.trim() ?: ""
 
@@ -359,7 +363,7 @@ class VoiceAssistantEngine(
         }
 
         override fun onPartialResults(partialResults: Bundle?) {
-            if (isPausedForTtsSpeaking) return
+            if (!isEnabled || isPausedForTtsSpeaking) return
             val partial = partialResults
                 ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                 ?.firstOrNull()
@@ -375,12 +379,10 @@ class VoiceAssistantEngine(
 
     private fun stopInternalRecognizer() {
         isListeningSessionActive = false
-        try {
-            speechRecognizer?.stopListening()
-            speechRecognizer?.cancel()
-            speechRecognizer?.destroy()
-        } catch (_: Exception) {}
+        val old = speechRecognizer
         speechRecognizer = null
+        runCatching { old?.cancel() }
+        runCatching { old?.destroy() }
     }
 
     fun release() {
