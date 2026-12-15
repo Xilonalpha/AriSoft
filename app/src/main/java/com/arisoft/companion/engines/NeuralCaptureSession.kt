@@ -8,7 +8,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal class NeuralCaptureSession(
     context: Context,
     private val onProbability: (Float) -> Unit,
-    private val onFailure: (Exception) -> Unit
+    private val onFailure: (Exception) -> Unit,
+    private val onSpeechEvent: (SpeechActivityGate.Event) -> Unit = {}
 ) : AutoCloseable {
     private val app = context.applicationContext
     private val running = AtomicBoolean(false)
@@ -32,6 +33,7 @@ internal class NeuralCaptureSession(
                             if (running.get()) {
                                 capture.start()
                                 val assembler = PcmFrameAssembler()
+                                val gate = SpeechActivityGate()
                                 val buffer = ShortArray(1024)
                                 while (running.get()) {
                                     val count = capture.readFrame(buffer)
@@ -39,7 +41,13 @@ internal class NeuralCaptureSession(
                                     else assembler.accept(buffer, count) { frame ->
                                         if (running.get()) {
                                             val p = detector.probability(frame)
-                                            if (running.get()) onProbability(p)
+                                            if (running.get()) {
+                                                onProbability(p)
+                                                val event = gate.accept(p)
+                                                if (running.get() && event != SpeechActivityGate.Event.NONE) {
+                                                    onSpeechEvent(event)
+                                                }
+                                            }
                                         }
                                     }
                                 }
