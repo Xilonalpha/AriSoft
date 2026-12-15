@@ -121,14 +121,24 @@ object MediaProjectionVisionEngine {
 
     private var prevLumaGrid: IntArray? = null
 
+    private var frameTimeMs = 0L
+
+    @Synchronized
     fun setProjectionActive(active: Boolean) {
         _isMediaProjectionActive.value = active
         if (!active) {
             latestProjectedBitmap = null
+            frameTimeMs = 0L
+            prevLumaGrid = null
+            _latestVisionAnalysis.value = MediaProjectionVisionAnalysis(timestamp = 0L)
+            _framesCapturedCount.value = 0L
         }
     }
 
+    @Synchronized
     fun updateProjectedFrame(bitmap: Bitmap, fullDisplayWidth: Int, fullDisplayHeight: Int) {
+        if (!_isMediaProjectionActive.value) return
+        frameTimeMs = android.os.SystemClock.elapsedRealtime()
         latestProjectedBitmap = bitmap
         latestDisplaySize = fullDisplayWidth to fullDisplayHeight
         _isMediaProjectionActive.value = true
@@ -138,7 +148,10 @@ object MediaProjectionVisionEngine {
     /**
      * Returnează ultimul cadru Bitmap capturat la 60 FPS prin MediaProjection (dacă este activ).
      */
-    fun getLatestProjectedBitmap(): Bitmap? = latestProjectedBitmap
+    @Synchronized
+    fun getLatestProjectedBitmap(): Bitmap? = latestProjectedBitmap?.takeIf {
+        _isMediaProjectionActive.value && !it.isRecycled && android.os.SystemClock.elapsedRealtime() - frameTimeMs <= 500L
+    }
 
     /**
      * Analizează complet un cadru capturat (din MediaProjection sau Accessibility Screenshot):
@@ -153,12 +166,12 @@ object MediaProjectionVisionEngine {
         screenHeight: Int,
         activeGameTitle: String = "",
         activeMode: GameBotMode = GameBotMode.AUTO_ADAPTIVE,
-        sourceName: String = if (_isMediaProjectionActive.value) "MediaProjection API (VirtualDisplay 60-FPS)" else "Accessibility Pixel Capture"
+        sourceName: String = if (_isMediaProjectionActive.value) "MediaProjection API (cadre eșantionate)" else "Accessibility Pixel Capture"
     ): MediaProjectionVisionAnalysis {
         val bw = bitmap.width.coerceAtLeast(1)
         val bh = bitmap.height.coerceAtLeast(1)
-        val dispW = screenWidth.coerceAtLeast(480)
-        val dispH = screenHeight.coerceAtLeast(480)
+        val dispW = screenWidth
+        val dispH = screenHeight
         val isLand = dispW > dispH
 
         // 1. Calculăm diferența de luminanță între cadre (pentru a distinge ecranele statice de gameplay-ul dinamic)
@@ -632,6 +645,7 @@ class AriSoftMediaProjectionService : Service() {
 
     private var mediaProjection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
+    @Volatile
     private var imageReader: ImageReader? = null
     private var readerThread: HandlerThread? = null
     private var readerHandler: Handler? = null
@@ -681,19 +695,23 @@ class AriSoftMediaProjectionService : Service() {
                     intent.getParcelableExtra(EXTRA_RESULT_DATA)
                 }
 
-                if (resultData != null) {
+                if (resultCode == Activity.RESULT_OK && resultData != null) {
                     setupMediaProjectionPipeline(resultCode, resultData)
+                } else {
+                    cleanupProjectionResources()
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
                 }
             }
         }
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     private fun setupMediaProjectionPipeline(resultCode: Int, resultData: Intent) {
         cleanupProjectionResources()
         try {
             val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-            val projection = mpm.getMediaProjection(resultCode, resultData) ?: return
+            val projection = mpm.getMediaProjection(resultCode, resultData) ?: error("Permisiune MediaProjection indisponibilă")
             mediaProjection = projection
 
             val thread = HandlerThread("AriSoftMediaProjectionReader").apply { start() }
@@ -702,19 +720,19 @@ class AriSoftMediaProjectionService : Service() {
             readerHandler = handler
 
             // Obligatoriu pe Android 14+ (API 34+): înregistrăm callback-ul înainte de createVirtualDisplay
-            projection.registerCallback(projectionCallback, handler)
+            projection.registerCallback(projectionCallback, Handler(mainLooper))
 
             val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
             val dm = DisplayMetrics()
             @Suppress("DEPRECATION")
             wm.defaultDisplay.getRealMetrics(dm)
-            val fullW = dm.widthPixels.coerceAtLeast(720)
-            val fullH = dm.heightPixels.coerceAtLeast(1280)
+            val fullW = dm.widthPixels
+            val fullH = dm.heightPixels
             val density = dm.densityDpi.coerceAtLeast(160)
 
             // Capturăm la jumătate din rezoluția nativă pentru procesare AI Vision rapidă și consum redus de RAM
-            val capW = (fullW / 2).coerceAtLeast(360)
-            val capH = (fullH / 2).coerceAtLeast(640)
+            val capW = (fullW / 2)
+            val capH = (fullH / 2)
 
             val reader = ImageReader.newInstance(capW, capH, PixelFormat.RGBA_8888, 2)
             imageReader = reader
@@ -723,7 +741,7 @@ class AriSoftMediaProjectionService : Service() {
             reader.setOnImageAvailableListener({ ir ->
                 val img = try { ir.acquireLatestImage() } catch (_: Exception) { null } ?: return@setOnImageAvailableListener
                 try {
-                    val now = System.currentTimeMillis()
+                    val now = android.os.SystemClock.elapsedRealtime()
                     if (now - lastProcessedTime >= 160L) {
                         lastProcessedTime = now
                         val planes = img.planes
@@ -746,7 +764,8 @@ class AriSoftMediaProjectionService : Service() {
                                 rawBitmap
                             }
 
-                            MediaProjectionVisionEngine.updateProjectedFrame(cleanBitmap, fullW, fullH)
+                            if (imageReader === ir) MediaProjectionVisionEngine.updateProjectedFrame(cleanBitmap, fullW, fullH)
+                            else cleanBitmap.recycle()
                         }
                     }
                 } catch (_: Exception) {
@@ -767,11 +786,15 @@ class AriSoftMediaProjectionService : Service() {
             )
             MediaProjectionVisionEngine.setProjectionActive(true)
         } catch (_: Exception) {
-            MediaProjectionVisionEngine.setProjectionActive(false)
+            cleanupProjectionResources()
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
         }
     }
 
     private fun cleanupProjectionResources() {
+        MediaProjectionVisionEngine.setProjectionActive(false)
+        runCatching { imageReader?.setOnImageAvailableListener(null, null) }
         try { virtualDisplay?.release() } catch (_: Exception) {}
         virtualDisplay = null
         try { imageReader?.close() } catch (_: Exception) {}
