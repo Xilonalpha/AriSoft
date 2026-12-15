@@ -1632,6 +1632,19 @@ class OsOrchestratorEngine(private val context: Context) {
     }
 
     // ── 9. Actiuni rapide de sistem ───────────────────────────────
+    suspend fun observeAgentUi(): String = withContext(Dispatchers.Main) {
+        val service = AriSoftAccessibilityService.instance ?: return@withContext "UI_OBSERVE_FAILED: accessibility unavailable"
+        val snap = service.refreshScreenSnapshot()
+        if (snap.activePackage.isBlank()) return@withContext "UI_OBSERVE_FAILED: no active window"
+        buildString {
+            appendLine("Active package: ${snap.activePackage}")
+            snap.elements.filter { it.isClickable || it.isEditable }.take(50).forEach { el ->
+                val id = if (el.viewId.isBlank()) "(none)" else "${snap.activePackage}:id/${el.viewId}"
+                appendLine("id=$id clickable=${el.isClickable} editable=${el.isEditable} label=${el.text.ifBlank { el.contentDescription }.take(100)}")
+            }
+        }
+    }
+
     suspend fun clickAgentNode(expectedPackage: String, resourceId: String): String = withContext(Dispatchers.Main) {
         val service = AriSoftAccessibilityService.instance ?: return@withContext "UI_CLICK_FAILED: accessibility unavailable"
         val before = service.refreshScreenSnapshot()
