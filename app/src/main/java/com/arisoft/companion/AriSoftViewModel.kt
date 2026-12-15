@@ -533,6 +533,7 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
      */
     private suspend fun tryExecuteChatOperationalTool(content: String): Pair<String, String?>? {
         val trimmed = content.trim()
+        com.arisoft.companion.engines.JarvisDeviceCommands(getApplication<android.app.Application>()).execute(trimmed)?.let { return it to null }
         val lower = trimmed.lowercase()
         val isLocal = _state.value.selectedEngine == AiEngine.LOCAL_LLM
         val activeLocalModelName = offlineLlmEngine.catalog.value
