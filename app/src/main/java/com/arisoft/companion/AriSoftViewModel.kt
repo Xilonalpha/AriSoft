@@ -876,6 +876,14 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
 
+            val requestJob = kotlinx.coroutines.currentCoroutineContext()[Job]
+            val publishDelta: (String) -> Unit = { partial ->
+                _state.update { current ->
+                    if (requestJob?.isActive == true && current.isLoading)
+                        current.copy(streamingText = partial)
+                    else current
+                }
+            }
             val result = when (s.selectedEngine) {
                 AiEngine.LOCAL_LLM -> {
                     val webCtx = ""
@@ -897,13 +905,15 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
                     systemPrompt = enrichedSystemPrompt,
                     memories = s.memories,
                     useThinking = s.useExtendedThinking,
-                    useWebSearch = s.useWebSearch
+                    useWebSearch = s.useWebSearch,
+                    onDelta = publishDelta
                 )
                 AiEngine.MISTRAL -> mistral.sendMessage(
                     messages = history,
                     systemPrompt = enrichedSystemPrompt,
                     memories = s.memories,
-                    useWebSearch = s.useWebSearch
+                    useWebSearch = s.useWebSearch,
+                    onDelta = publishDelta
                 )
             }
 
@@ -940,6 +950,7 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
                     _state.update {
                         it.copy(
                             isLoading = false,
+                            streamingText = "",
                             error = "Eroare ${s.selectedEngine.displayName}: ${err.message}"
                         )
                     }
@@ -948,7 +959,7 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
           } catch (e: kotlinx.coroutines.CancellationException) {
               throw e
           } catch (e: Exception) {
-              _state.update { it.copy(isLoading = false, error = "Solicitare eșuată: ${e.message}") }
+              _state.update { it.copy(isLoading = false, streamingText = "", error = "Solicitare eșuată: ${e.message}") }
           }
         }
     }
