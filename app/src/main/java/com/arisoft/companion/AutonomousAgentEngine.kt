@@ -108,6 +108,7 @@ class AutonomousAgentEngine(
                 - WEB_FETCH: [https://url-de-citit]
                 - EXECUTE_CODE: [limbaj:kotlin|python|javascript|bash|cpp|rust|sql] [codul complet de rulat]
                 - SHELL_EXEC: [comandă shell Android ex: uname -a, df -h, getprop]
+                - DEVICE_COMMAND: [exact command: set alarm at HH:mm, set timer for N minutes, increase volume, decrease volume, turn on flashlight, turn off flashlight, open calendar, navigate to destination, play music, pause music, next song, previous song]
                 - DEVICE_TELEMETRY: [citește bateria, RAM, stocare, CPU, rețea și aplicații]
                 - SCREEN_VISION: [citește în timp real tot ce este vizibil pe ecranul telefonului]
                 - WHATSAPP_SEND: [destinatar | mesajul de trimis pe WhatsApp]
@@ -152,7 +153,7 @@ class AutonomousAgentEngine(
 
             val actionInput = rawDecision.substringAfter("ACTION_INPUT:", "").trim()
 
-            val validActions = setOf("PLAN", "SEARCH", "WEB_FETCH", "EXECUTE_CODE", "CODE", "SHELL_EXEC", "DEVICE_TELEMETRY", "SCREEN_VISION", "WHATSAPP_SEND", "YOUTUBE_PLAY", "GAME_AUTOPILOT", "OPEN_APP", "OPEN_URL", "SYSTEM_SETTINGS", "GENERATE_IMAGE", "GENERATE_VIDEO", "GENERATE_MUSIC", "FILE_WRITE", "CLIPBOARD_WRITE", "MEMORIZE", "COMPLETE")
+            val validActions = setOf("PLAN", "SEARCH", "WEB_FETCH", "EXECUTE_CODE", "CODE", "SHELL_EXEC", "DEVICE_COMMAND", "DEVICE_TELEMETRY", "SCREEN_VISION", "WHATSAPP_SEND", "YOUTUBE_PLAY", "GAME_AUTOPILOT", "OPEN_APP", "OPEN_URL", "SYSTEM_SETTINGS", "GENERATE_IMAGE", "GENERATE_VIDEO", "GENERATE_MUSIC", "FILE_WRITE", "CLIPBOARD_WRITE", "MEMORIZE", "COMPLETE")
             if (action !in validActions || actionInput.isBlank() || (missionPlan == "No plan yet" && action != "PLAN") || (action != "COMPLETE" && !attempted.add(action to actionInput))) {
                 val reason = "Rejected invalid, empty or repeated action: $action. Choose a different valid action."
                 scratchpad.appendLine(reason)
@@ -222,6 +223,8 @@ class AutonomousAgentEngine(
                     }
                 }
 
+                "DEVICE_COMMAND" -> osEngine?.executeDeviceCommand(actionInput) ?: "DEVICE_COMMAND_FAILED: OS engine unavailable."
+
                 "DEVICE_TELEMETRY" -> {
                     if (osEngine != null) {
                         val t = osEngine.getDeviceTelemetry()
@@ -273,7 +276,7 @@ class AutonomousAgentEngine(
                 "OPEN_APP" -> {
                     if (osEngine != null && actionInput.isNotBlank()) {
                         val ok = osEngine.launchApp(actionInput)
-                        if (ok) "Aplicația '$actionInput' a fost lansată cu succes pe ecran!"
+                        if (ok) "Android accepted launch request for '$actionInput'; foreground state not verified."
                         else "Nu am găsit aplicația '$actionInput' instalată pe dispozitiv."
                     } else {
                         "Specifică numele aplicației."
@@ -283,7 +286,7 @@ class AutonomousAgentEngine(
                 "OPEN_URL" -> {
                     if (osEngine != null && actionInput.isNotBlank()) {
                         osEngine.openUrl(actionInput)
-                        "URL-ul '$actionInput' a fost deschis în browser."
+                        "Android accepted browser launch request; page load not verified."
                     } else {
                         "URL invalid."
                     }
@@ -292,7 +295,7 @@ class AutonomousAgentEngine(
                 "SYSTEM_SETTINGS" -> {
                     if (osEngine != null) {
                         osEngine.openSystemSettings(actionInput)
-                        "Am deschis setările de sistem Android ($actionInput)."
+                        "Android accepted settings launch request ($actionInput); foreground state not verified."
                     } else {
                         "Setările nu au putut fi deschise."
                     }
@@ -352,7 +355,8 @@ class AutonomousAgentEngine(
                             .ifBlank { "eva_agent_output.txt" }
                         val fileContent = actionInput.substringAfter("|", actionInput).trim()
                         val file = codeEngine.saveCodeToFile(fileContent, fileName)
-                        "Fișier creat și salvat pe stocarea locală: ${file.absolutePath} (${file.length()} bytes)"
+                        if (file.isFile && file.readText() == fileContent) "FILE_VERIFIED: ${file.absolutePath} (${file.length()} bytes)"
+                        else "FILE_WRITE_FAILED: readback mismatch or file missing."
                     } else {
                         "Nu s-a putut scrie fișierul."
                     }
