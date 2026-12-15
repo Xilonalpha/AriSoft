@@ -36,7 +36,14 @@ jobs:
         env:
           LLAMA_COMMIT: ${{ inputs.llama_commit || 'd3c306d60007a714d820cb50c76086bc07aec055' }}
         run: bash tools/bootstrap-local.sh "$LLAMA_COMMIT"
+      - name: Bootstrap verified Silero VAD
+        run: bash tools/bootstrap-vad.sh
       - run: gradle :app:assembleDebug --stacktrace
+      - name: Verify packaged Silero VAD
+        run: |
+          for apk in app/build/outputs/apk/debug/*.apk; do
+            unzip -p "$apk" assets/models/silero_vad.onnx | cmp - app/src/main/assets/models/silero_vad.onnx
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: AriSoft-debug
