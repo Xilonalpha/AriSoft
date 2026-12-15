@@ -8,6 +8,7 @@ import android.content.Intent
 import android.os.IBinder
 import com.arisoft.companion.engines.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
 
 /** Explicitly started mission runner; no automatic replay after process death. */
 class AgentMissionService : Service() {
@@ -33,7 +34,12 @@ class AgentMissionService : Service() {
         manager.createNotificationChannel(NotificationChannel("agent_mission", "Agent missions", NotificationManager.IMPORTANCE_LOW))
         startForeground(7812, Notification.Builder(this, "agent_mission")
             .setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("AriSoft agent")
-            .setContentText("Mission running").setOngoing(true).build())
+            .setContentText("Mission running").setOngoing(true)
+            .addAction(Notification.Action.Builder(null, "Stop",
+                android.app.PendingIntent.getService(this, 7813, Intent(this, AgentMissionService::class.java).setAction("STOP_MISSION"),
+                    android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT)).build())
+            .build())
+        _checkpoint.value = null
         _active.value = true
         mission = scope.launch {
             val repo = AriSoftRepository(application)
@@ -50,12 +56,12 @@ class AgentMissionService : Service() {
             }
             try {
                 if (goal.equals("/resume", true)) {
-                    val prior = repo.loadAgentTasks().firstOrNull { it.status != TaskStatus.COMPLETED }
+                    val prior = repo.loadAgentTasks().firstOrNull { it.status in setOf(TaskStatus.FAILED, TaskStatus.THINKING, TaskStatus.EXECUTING) }
                         ?: error("No interrupted mission")
                     task = prior.copy(status = TaskStatus.THINKING, finalResult = "")
                 }
                 checkpoint()
-                val result = engine.executeTask(goal = task.goal, previousSteps = task.steps, memories = emptyList(),
+                val result = engine.executeTask(goal = task.goal, previousSteps = task.steps, memories = repo.memoriesFlow.first(),
                     preferClaude = intent?.getBooleanExtra("claude", false) == true,
                     preferLocalLlm = intent?.getBooleanExtra("local", false) == true,
                     systemPrompt = intent?.getStringExtra("system") ?: "Execute the user mission and report observed results accurately.",
@@ -65,7 +71,11 @@ class AgentMissionService : Service() {
                     onStepUpdate = { step ->
                         task = task.copy(steps = task.steps + step, status = TaskStatus.EXECUTING)
                         checkpoint()
-                    }, onMemoryCreated = {})
+                    }, onMemoryCreated = { repo.addMemory(it) },
+                    onMediaCreated = { media ->
+                        val existing = repo.generatedMediaFlow.first()
+                        repo.saveGeneratedMedia(listOf(media) + existing.filterNot { it.id == media.id })
+                    })
                 task = result.copy(id = task.id, createdAt = task.createdAt)
                 checkpoint()
             } catch (e: CancellationException) {
