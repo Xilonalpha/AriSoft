@@ -73,6 +73,7 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
         HybridFreeAi.initialize(app)
         loadPersistedState()
         restoreAgentHistory()
+        observeAgentMission()
         observeMeshNetwork()
         observeQuantumContext()
         observeVoiceAssistant()
@@ -980,7 +981,7 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 val restored = repo.loadAgentTasks().map {
-                    if (it.status in listOf(TaskStatus.THINKING, TaskStatus.EXECUTING))
+                    if (!AgentMissionService.active.value && it.status in listOf(TaskStatus.THINKING, TaskStatus.EXECUTING))
                         it.copy(status = TaskStatus.FAILED, finalResult = "Interrupted by process restart; prior actions may have taken effect.")
                     else it
                 }
@@ -993,124 +994,36 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private var agentJob: Job? = null
-
     private fun runAgentTask(goal: String) {
-        if (goal.isBlank() || agentJob?.isActive == true) return
-        val resume = goal.trim().equals("/resume", ignoreCase = true)
-        val prior = if (resume) _state.value.agentTasks.firstOrNull { it.status == TaskStatus.FAILED } else null
-        if (resume && prior == null) { _state.update { it.copy(error = "No interrupted mission to resume") }; return }
-        val task = prior?.copy(status = TaskStatus.THINKING, finalResult = "") ?: AgentTask(goal = goal, status = TaskStatus.THINKING)
-        _state.update {
-            it.copy(
-                currentTask = task,
-                agentTasks = listOf(task) + it.agentTasks.filterNot { old -> old.id == task.id },
-                error = null
-            )
-        }
-
-        agentJob = viewModelScope.launch {
-          try {
-            repo.saveAgentTask(task)
-            val s = _state.value
-            val completed = agent.executeTask(
-                goal = task.goal,
-                previousSteps = task.steps,
-                memories = s.memories,
-                systemPrompt = s.systemPrompt,
-                preferClaude = s.selectedEngine == AiEngine.CLAUDE,
-                preferLocalLlm = s.selectedEngine == AiEngine.LOCAL_LLM,
-                codeEngine = codeEngine,
-                mediaEngine = mediaEngine,
-                osEngine = osOrchestratorEngine,
-                onStepUpdate = { step ->
-                    _state.update { state ->
-                        val updated = state.currentTask?.let { t ->
-                            t.copy(
-                                steps = t.steps + step,
-                                status = when (step.action) {
-                                    "COMPLETE", "ERROR" -> TaskStatus.EXECUTING
-                                    "THINK" -> TaskStatus.THINKING
-                                    else -> TaskStatus.EXECUTING
-                                }
-                            )
-                        }
-                        state.copy(
-                            currentTask = updated,
-                            agentTasks = if (updated != null) {
-                                listOf(updated) + state.agentTasks.drop(1)
-                            } else state.agentTasks
-                        )
-                    }
-                    val checkpoint = _state.value.currentTask
-                    if (checkpoint?.id == task.id) repo.saveAgentTask(checkpoint)
-                },
-                onMemoryCreated = { mem ->
-                    viewModelScope.launch {
-                        repo.addMemory(mem)
-                    }
-                },
-                onCodeUpdated = { code, lang, execRes ->
-                    _state.update { state ->
-                        state.copy(
-                            editorCode = code,
-                            selectedLanguage = lang,
-                            lastExecutionResult = execRes
-                        )
-                    }
-                },
-                onMediaCreated = { media ->
-                    val updatedMedia = listOf(media) + _state.value.generatedMedia
-                    _state.update { state -> state.copy(generatedMedia = updatedMedia) }
-                    viewModelScope.launch {
-                        repo.saveGeneratedMedia(updatedMedia)
-                    }
-                }
-            )
-            _state.update { state ->
-                state.copy(
-                    currentTask = completed.copy(id = task.id, createdAt = task.createdAt),
-                    agentTasks = listOf(completed.copy(id = task.id)) + state.agentTasks.drop(1)
-                )
-            }
-            repo.saveAgentTask(completed.copy(id = task.id, createdAt = task.createdAt))
-            if (_state.value.autoSpeakReplies && completed.finalResult.isNotBlank()) {
-                speakText(completed.finalResult, "agent_tts")
-            }
-          } catch (e: kotlinx.coroutines.CancellationException) {
-              kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
-                  val stopped = (_state.value.currentTask?.takeIf { it.id == task.id } ?: task)
-                      .copy(status = TaskStatus.FAILED, finalResult = "Mission interrupted; prior actions may have taken effect.")
-                  _state.update { state -> state.copy(currentTask = stopped, agentTasks = listOf(stopped) + state.agentTasks.filterNot { it.id == task.id }) }
-                  try { repo.saveAgentTask(stopped) } catch (failure: Exception) {
-                      _state.update { it.copy(error = "Mission checkpoint failed: ${failure.message}") }
-                  }
-              }
-              throw e
-          } catch (e: Exception) {
-              _state.update { state ->
-                  val failed = (state.currentTask ?: task).copy(status = TaskStatus.FAILED, finalResult = "Agent error: ${e.message}")
-                  state.copy(currentTask = failed, agentTasks = listOf(failed) + state.agentTasks.drop(1))
-              }
-              val failed = _state.value.currentTask
-              if (failed?.id == task.id) {
-                  try { repo.saveAgentTask(failed) } catch (failure: Exception) {
-                      _state.update { it.copy(error = "Mission checkpoint failed: ${failure.message}") }
-                  }
-              }
-          }
+        if (goal.isBlank() || AgentMissionService.active.value) return
+        val app = getApplication<Application>()
+        val state = _state.value
+        val intent = android.content.Intent(app, AgentMissionService::class.java)
+            .putExtra("goal", goal)
+            .putExtra("system", state.systemPrompt)
+            .putExtra("claude", state.selectedEngine == AiEngine.CLAUDE)
+            .putExtra("local", state.selectedEngine == AiEngine.LOCAL_LLM)
+        try {
+            androidx.core.content.ContextCompat.startForegroundService(app, intent)
+        } catch (e: Exception) {
+            _state.update { it.copy(error = "Cannot start mission: ${e.message}") }
         }
     }
 
     private fun cancelAgentTask() {
-        agent.cancelCurrentTask()
-        agentJob?.cancel()
-        _state.update { s ->
-            val updated = s.currentTask?.copy(status = TaskStatus.FAILED, finalResult = "Sarcină oprită de utilizator.")
-            s.copy(
-                currentTask = updated,
-                agentTasks = if (updated != null) listOf(updated) + s.agentTasks.drop(1) else s.agentTasks
-            )
+        val app = getApplication<Application>()
+        if (AgentMissionService.active.value) {
+            app.startService(android.content.Intent(app, AgentMissionService::class.java).setAction("STOP_MISSION"))
+        }
+    }
+
+    private fun observeAgentMission() {
+        viewModelScope.launch {
+            AgentMissionService.checkpoint.collect { task ->
+                if (task != null) _state.update { state ->
+                    state.copy(currentTask = task, agentTasks = listOf(task) + state.agentTasks.filterNot { it.id == task.id })
+                }
+            }
         }
     }
 
