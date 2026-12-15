@@ -997,11 +997,14 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun runAgentTask(goal: String) {
         if (goal.isBlank() || agentJob?.isActive == true) return
-        val task = AgentTask(goal = goal, status = TaskStatus.THINKING)
+        val resume = goal.trim().equals("/resume", ignoreCase = true)
+        val prior = if (resume) _state.value.agentTasks.firstOrNull { it.status == TaskStatus.FAILED } else null
+        if (resume && prior == null) { _state.update { it.copy(error = "No interrupted mission to resume") }; return }
+        val task = prior?.copy(status = TaskStatus.THINKING, finalResult = "") ?: AgentTask(goal = goal, status = TaskStatus.THINKING)
         _state.update {
             it.copy(
                 currentTask = task,
-                agentTasks = listOf(task) + it.agentTasks,
+                agentTasks = listOf(task) + it.agentTasks.filterNot { old -> old.id == task.id },
                 error = null
             )
         }
@@ -1011,7 +1014,8 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
             repo.saveAgentTask(task)
             val s = _state.value
             val completed = agent.executeTask(
-                goal = goal,
+                goal = task.goal,
+                previousSteps = task.steps,
                 memories = s.memories,
                 systemPrompt = s.systemPrompt,
                 preferClaude = s.selectedEngine == AiEngine.CLAUDE,
