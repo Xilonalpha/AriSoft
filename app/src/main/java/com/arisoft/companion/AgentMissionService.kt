@@ -47,7 +47,7 @@ class AgentMissionService : Service() {
             val anthropic = AnthropicApiService()
             val offline = OfflineLlmEngine.shared(application)
             val engine = AutonomousAgentEngine(mistral, anthropic) { prompt, system ->
-                offline.generateOffline(prompt = prompt, systemPrompt = system)
+                offline.generateForAgent(prompt, system)
             }
             var task = AgentTask(goal = goal, status = TaskStatus.THINKING)
             suspend fun checkpoint() {
