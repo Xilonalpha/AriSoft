@@ -1,10 +1,12 @@
 name: AriSoft debug APK
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       llama_commit:
         description: Reviewed llama.kt commit (40 hex characters)
-        required: true
+        required: false
         type: string
 permissions:
   contents: read
@@ -27,7 +29,7 @@ jobs:
           gradle-version: '9.3.1'
       - name: Bootstrap native dependency
         env:
-          LLAMA_COMMIT: ${{ inputs.llama_commit }}
+          LLAMA_COMMIT: ${{ inputs.llama_commit || 'd3c306d60007a714d820cb50c76086bc07aec055' }}
         run: bash tools/bootstrap-local.sh "$LLAMA_COMMIT"
       - run: gradle :app:assembleDebug --stacktrace
       - uses: actions/upload-artifact@v4
