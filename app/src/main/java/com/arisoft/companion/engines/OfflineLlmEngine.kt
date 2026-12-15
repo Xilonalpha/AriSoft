@@ -354,6 +354,40 @@ class OfflineLlmEngine(private val context: Context) {
             catch (e: LinkageError) { Result.failure(e) }
         }
     }
+    suspend fun unloadModel() = withContext(Dispatchers.IO) {
+        lock.withLock {
+            val previous = engine
+            engine = null
+            loadedId = null
+            _isLoaded.value = false
+            _tokensPerSecond.value = 0f
+            previous?.free()
+            _loadProgress.value = "Model eliberat din RAM"
+        }
+    }
+
+    suspend fun deleteModel(id: String) = withContext(Dispatchers.IO) {
+        lock.withLock {
+            require(_catalog.value.any { it.id == id })
+            if (loadedId == id) {
+                val previous = engine
+                engine = null
+                loadedId = null
+                _isLoaded.value = false
+                _tokensPerSecond.value = 0f
+                previous?.free()
+            }
+            if (id.startsWith("custom:")) {
+                val file = customFile(id)
+                check(!file.exists() || file.delete()) { "Ștergere eșuată" }
+                File(customDir, file.nameWithoutExtension + ".name").delete()
+                _catalog.value = AVAILABLE_MODELS + readImportedModels()
+                if (_currentModel.value == id) selectModel(AVAILABLE_MODELS.first().id)
+            } else GgufInstaller(context).deleteInstalled(id)
+            _loadProgress.value = "Model șters din stocare"
+        }
+    }
+
     fun release() {
         closed = true
         _isLoaded.value = false
