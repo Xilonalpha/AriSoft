@@ -7,6 +7,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
@@ -68,28 +69,50 @@ class AriSoftRepository(private val context: Context) {
         prefs[KEY_AUTO_GENESIS] ?: false
     }
 
-    val apiKeysFlow: Flow<StoredApiKeys> = context.evaDataStore.data.map { prefs ->
-        val raw = prefs[KEY_API_KEYS]
-        if (raw.isNullOrBlank()) {
-            defaultApiKeys()
-        } else {
-            runCatching {
-                val saved = json.decodeFromString<StoredApiKeys>(raw)
-                val fallback = defaultApiKeys()
-                StoredApiKeys(
-                    anthropicKey = saved.anthropicKey.ifBlank { fallback.anthropicKey },
-                    mistralKey = saved.mistralKey.ifBlank { fallback.mistralKey },
-                    jdoodleClientId = saved.jdoodleClientId.ifBlank { fallback.jdoodleClientId },
-                    jdoodleClientSecret = saved.jdoodleClientSecret.ifBlank { fallback.jdoodleClientSecret },
-                    elevenLabsKey = saved.elevenLabsKey.ifBlank { fallback.elevenLabsKey },
-                    replicateKey = saved.replicateKey.ifBlank { fallback.replicateKey },
-                    stabilityKey = saved.stabilityKey.ifBlank { fallback.stabilityKey },
-                    runwayKey = saved.runwayKey.ifBlank { fallback.runwayKey },
-                    sunoKey = saved.sunoKey.ifBlank { fallback.sunoKey }
-                )
-            }.getOrDefault(defaultApiKeys())
+    private val keyAlias = "arisoft_api_keys_v1"
+    private fun encryptionKey(): javax.crypto.SecretKey = synchronized(AriSoftRepository::class.java) {
+        val store = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (store.getKey(keyAlias, null) as? javax.crypto.SecretKey) ?: run {
+            val generator = javax.crypto.KeyGenerator.getInstance("AES", "AndroidKeyStore")
+            generator.init(android.security.keystore.KeyGenParameterSpec.Builder(
+                keyAlias, android.security.keystore.KeyProperties.PURPOSE_ENCRYPT or
+                    android.security.keystore.KeyProperties.PURPOSE_DECRYPT
+            ).setBlockModes(android.security.keystore.KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(android.security.keystore.KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256).build())
+            generator.generateKey()
         }
     }
+
+    private fun encryptKeys(raw: String): String {
+        val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, encryptionKey())
+        val encode = { bytes: ByteArray -> android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP) }
+        return "gcm1:" + encode(cipher.iv) + ":" + encode(cipher.doFinal(raw.toByteArray(Charsets.UTF_8)))
+    }
+
+    private fun decryptKeys(raw: String): String {
+        val parts = raw.split(':')
+        require(parts.size == 3 && parts[0] == "gcm1")
+        val iv = android.util.Base64.decode(parts[1], android.util.Base64.NO_WRAP)
+        require(iv.size == 12)
+        val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(javax.crypto.Cipher.DECRYPT_MODE, encryptionKey(), javax.crypto.spec.GCMParameterSpec(128, iv))
+        return cipher.doFinal(android.util.Base64.decode(parts[2], android.util.Base64.NO_WRAP)).toString(Charsets.UTF_8)
+    }
+
+    val apiKeysFlow: Flow<StoredApiKeys> = context.evaDataStore.data.map { prefs ->
+        val raw = prefs[KEY_API_KEYS]
+        if (raw.isNullOrBlank()) defaultApiKeys()
+        else if (raw.startsWith("gcm1:")) json.decodeFromString<StoredApiKeys>(decryptKeys(raw))
+        else {
+            val keys = json.decodeFromString<StoredApiKeys>(raw)
+            context.evaDataStore.edit { current ->
+                if (current[KEY_API_KEYS] == raw) current[KEY_API_KEYS] = encryptKeys(raw)
+            }
+            keys
+        }
+    }.flowOn(kotlinx.coroutines.Dispatchers.IO)
 
     val codeProjectsFlow: Flow<List<CodeProject>> = context.evaDataStore.data.map { prefs ->
         val raw = prefs[KEY_CODE_PROJECTS] ?: return@map defaultCodeProjects()
@@ -189,7 +212,7 @@ class AriSoftRepository(private val context: Context) {
 
     suspend fun saveApiKeys(keys: StoredApiKeys) {
         context.evaDataStore.edit { prefs ->
-            prefs[KEY_API_KEYS] = json.encodeToString(keys)
+            prefs[KEY_API_KEYS] = encryptKeys(json.encodeToString(keys))
         }
     }
 
