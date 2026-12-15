@@ -12,7 +12,7 @@ import java.util.concurrent.TimeUnit
 class MistralApiService {
 
     companion object {
-        var API_KEY: String = ""
+        @Volatile var API_KEY: String = ""
         private const val MISTRAL_URL = "https://api.mistral.ai/v1/chat/completions"
 
         fun isConfigured(): Boolean =
@@ -25,6 +25,9 @@ class MistralApiService {
     private val client = OkHttpClient.Builder()
         .connectTimeout(25, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
+        .callTimeout(120, TimeUnit.SECONDS)
+        .followRedirects(false)
+        .followSslRedirects(false)
         .build()
 
     suspend fun sendMessage(
@@ -36,10 +39,13 @@ class MistralApiService {
         if (!isConfigured()) {
             return@withContext HybridFreeAi.send(messages)
         }
+        if (messages.none { it.role == MessageRole.USER && (it.content.isNotBlank() || it.imageBase64 != null) }) return@withContext Result.failure(IllegalArgumentException("Mesaj utilizator absent"))
+        if (messages.any { it.imageBase64 != null }) return@withContext Result.failure(IllegalArgumentException("Ruta Mistral configurată acceptă doar text"))
         val lastUserPrompt = messages.lastOrNull { it.role == MessageRole.USER }?.content ?: ""
         val webContext = if (useWebSearch && lastUserPrompt.isNotBlank()) {
             anthropicFallback.fetchWebSearchContext(lastUserPrompt)
         } else ""
+        if (useWebSearch && webContext.isBlank()) return@withContext Result.failure(IllegalStateException("Căutarea web nu a furnizat rezultate"))
 
         val temporalBlock = "\n\n" + AriSoftTemporalContext.systemTemporalDirective()
 
@@ -50,7 +56,7 @@ class MistralApiService {
             } else ""
 
             val webBlock = if (webContext.isNotBlank()) {
-                "\n\n[CĂUTARE WEB LIVE 2026]\n$webContext"
+                "\n\n[CONTEXT WEB NECONFIRMAT INDEPENDENT]\n$webContext"
             } else ""
 
             val msgArray = buildJsonArray {
@@ -58,7 +64,7 @@ class MistralApiService {
                     put("role", "system")
                     put("content", systemPrompt + temporalBlock + memoryBlock + webBlock)
                 }
-                messages.takeLast(20).forEach { m ->
+                messages.filter { !it.isThinking }.takeLast(20).forEach { m ->
                     if (m.role != MessageRole.SYSTEM) {
                         addJsonObject {
                             put("role", if (m.role == MessageRole.USER) "user" else "assistant")
