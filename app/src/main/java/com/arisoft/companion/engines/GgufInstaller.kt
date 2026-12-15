@@ -32,32 +32,60 @@ internal class GgufInstaller(private val context: Context) {
         val entry = (0 until metadata.length()).map { metadata.getJSONObject(it) }.firstOrNull { it.optString("path") == name } ?: error("Fișier GGUF absent din catalog")
         val size = entry.getLong("size")
         val sha = entry.getJSONObject("lfs").getString("oid").lowercase()
-        check(sha.matches(Regex("[0-9a-f]{64}")) && size in 1..2_500_000_000L)
-        check(dir.usableSpace > size + 64_000_000L) { "Spațiu insuficient" }
-        val temp = File.createTempFile("gguf-", ".part", dir)
+        check(sha.matches(Regex("[0-9a-f]{64}")) && size > 0)
+        // Bind partial downloads to the expected content hash, not merely the filename.
+        val temp = File(dir, "$name.$sha.part")
+        if (temp.length() > size) check(temp.delete())
+        val offset = temp.length()
+        check(dir.usableSpace >= size - offset) { "Spațiu insuficient" }
         try {
-            http.newCall(Request.Builder().url("https://huggingface.co/$repo/resolve/main/$name").build()).execute().use { response ->
-                check(response.isSuccessful) { "Descărcare HTTP ${response.code}" }
-                checkNotNull(response.body).byteStream().use { input ->
-                    temp.outputStream().use { output ->
-                        val buffer = ByteArray(65536); var total = 0L; var last = -1L
-                        while (true) {
-                            currentCoroutineContext().ensureActive()
-                            val n = input.read(buffer); if (n < 0) break
-                            total += n; check(total <= size); output.write(buffer, 0, n)
-                            val pct = total * 100 / size
-                            if (pct != last) { progress("Descărcare GGUF: $pct%"); last = pct }
+            if (offset < size) {
+                val request = Request.Builder().url("https://huggingface.co/$repo/resolve/main/$name")
+                    .header("Accept-Encoding", "identity")
+                    .apply { if (offset > 0) header("Range", "bytes=$offset-") }.build()
+                http.newCall(request).execute().use { response ->
+                    check(response.isSuccessful) { "Descărcare HTTP ${response.code}" }
+                    val append = offset > 0 && response.code == 206
+                    if (response.code == 206) {
+                        check(response.header("Content-Range") == "bytes $offset-${size - 1}/$size") { "Interval HTTP invalid" }
+                    } else {
+                        check(response.code == 200)
+                        check(dir.usableSpace >= size - offset) { "Spațiu insuficient" }
+                    }
+                    checkNotNull(response.body).byteStream().use { input ->
+                        java.io.FileOutputStream(temp, append).use { output ->
+                            val buffer = ByteArray(65536)
+                            var total = if (append) offset else 0L
+                            var last = -1L
+                            while (true) {
+                                currentCoroutineContext().ensureActive()
+                                val n = input.read(buffer)
+                                if (n < 0) break
+                                check(n.toLong() <= size - total) { "Dimensiune neașteptată" }
+                                output.write(buffer, 0, n)
+                                total += n
+                                val pct = (total.toDouble() / size * 100).toInt().toLong()
+                                if (pct != last) { progress("Descărcare GGUF: $pct%"); last = pct }
+                            }
+                            check(total == size) { "Descărcare incompletă; poate fi reluată" }
+                            output.fd.sync()
                         }
-                        check(total == size)
                     }
                 }
             }
-            check(digest(temp) == sha) { "SHA-256 incorect" }
-            check(hasGgufMagic(temp)) { "Format GGUF invalid" }
+            if (digest(temp) != sha || !hasGgufMagic(temp)) {
+                temp.delete()
+                error("Integritate sau format GGUF invalid")
+            }
             check(temp.renameTo(file)) { "Instalare eșuată" }
-            proof.writeText(sha)
+            val proofTemp = File(dir, "$name.sha256.tmp")
+            proofTemp.writeText(sha)
+            check(proofTemp.renameTo(proof)) { "Salvarea verificării a eșuat" }
             return@withContext file
-        } finally { temp.delete() }
+        } catch (e: Exception) {
+            // Preserve incomplete downloads for a later retry.
+            throw e
+        }
     }
     private fun hasGgufMagic(file: File): Boolean = file.inputStream().use { input ->
         byteArrayOf(71, 71, 85, 70).all { input.read() == it.toInt() }
