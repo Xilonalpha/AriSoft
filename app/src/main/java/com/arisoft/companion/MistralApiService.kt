@@ -30,6 +30,37 @@ class MistralApiService {
         .followSslRedirects(false)
         .build()
 
+    data class MistralModel(val id: String, val displayName: String, val supportsChat: Boolean?, val supportsVision: Boolean?)
+
+    suspend fun fetchModels(): Result<List<MistralModel>> = withContext(Dispatchers.IO) {
+        try {
+            val key = API_KEY
+            require(key.isNotBlank()) { "Configurează cheia Mistral" }
+            val request = Request.Builder()
+                .url("https://api.mistral.ai/v1/models")
+                .addHeader("Authorization", "Bearer $key")
+                .build()
+            val root = client.newCall(request).execute().use { response ->
+                check(response.isSuccessful) { "Catalog Mistral: HTTP ${response.code}" }
+                json.parseToJsonElement(response.body?.string().orEmpty()).jsonObject
+            }
+            val models = root["data"]!!.jsonArray.mapNotNull { item ->
+                val obj = item.jsonObject
+                val id = obj["id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                val capabilities = obj["capabilities"] as? JsonObject
+                MistralModel(
+                    id,
+                    obj["name"]?.jsonPrimitive?.contentOrNull ?: id,
+                    capabilities?.get("completion_chat")?.jsonPrimitive?.booleanOrNull,
+                    capabilities?.get("vision")?.jsonPrimitive?.booleanOrNull
+                )
+            }.distinctBy { it.id }
+            check(API_KEY == key) { "Cheia API s-a schimbat" }
+            Result.success(models)
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (e: Exception) { Result.failure(e) }
+    }
+
     suspend fun sendMessage(
         messages: List<Message>,
         systemPrompt: String,
