@@ -975,8 +975,10 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
     // 2. AUTONOMOUS AGENT (ReAct Multi-Step + Cautare Web + Cod)
     // ══════════════════════════════════════════════════════════════
 
+    private var agentJob: Job? = null
+
     private fun runAgentTask(goal: String) {
-        if (goal.isBlank()) return
+        if (goal.isBlank() || agentJob?.isActive == true) return
         val task = AgentTask(goal = goal, status = TaskStatus.THINKING)
         _state.update {
             it.copy(
@@ -986,7 +988,8 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
 
-        viewModelScope.launch {
+        agentJob = viewModelScope.launch {
+          try {
             val s = _state.value
             val completed = agent.executeTask(
                 goal = goal,
@@ -1003,8 +1006,7 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
                             t.copy(
                                 steps = t.steps + step,
                                 status = when (step.action) {
-                                    "COMPLETE" -> TaskStatus.COMPLETED
-                                    "ERROR" -> TaskStatus.FAILED
+                                    "COMPLETE", "ERROR" -> TaskStatus.EXECUTING
                                     "THINK" -> TaskStatus.THINKING
                                     else -> TaskStatus.EXECUTING
                                 }
@@ -1042,18 +1044,27 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
             )
             _state.update { state ->
                 state.copy(
-                    currentTask = completed,
-                    agentTasks = listOf(completed) + state.agentTasks.drop(1)
+                    currentTask = completed.copy(id = task.id),
+                    agentTasks = listOf(completed.copy(id = task.id)) + state.agentTasks.drop(1)
                 )
             }
             if (_state.value.autoSpeakReplies && completed.finalResult.isNotBlank()) {
                 speakText(completed.finalResult, "agent_tts")
             }
+          } catch (e: kotlinx.coroutines.CancellationException) {
+              throw e
+          } catch (e: Exception) {
+              _state.update { state ->
+                  val failed = (state.currentTask ?: task).copy(status = TaskStatus.FAILED, finalResult = "Agent error: ${e.message}")
+                  state.copy(currentTask = failed, agentTasks = listOf(failed) + state.agentTasks.drop(1))
+              }
+          }
         }
     }
 
     private fun cancelAgentTask() {
         agent.cancelCurrentTask()
+        agentJob?.cancel()
         _state.update { s ->
             val updated = s.currentTask?.copy(status = TaskStatus.FAILED, finalResult = "Sarcină oprită de utilizator.")
             s.copy(
