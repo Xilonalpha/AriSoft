@@ -217,7 +217,9 @@ class OfflineLlmEngine(private val context: Context) {
     val loadProgress: StateFlow<String> = _loadProgress.asStateFlow()
     private val _tokensPerSecond = MutableStateFlow(0f)
     val tokensPerSecond: StateFlow<Float> = _tokensPerSecond.asStateFlow()
-    private val lock = Mutex()
+    // Native llama backends are process-wide; serialize operations across engine owners.
+    private object NativeRuntimeGate { val lock = Mutex() }
+    private val lock = NativeRuntimeGate.lock
     private var engine: LlamaEngine? = null
     private var loadedContext = 2048
     @Volatile private var loadedId: String? = null
@@ -386,6 +388,18 @@ class OfflineLlmEngine(private val context: Context) {
             } else GgufInstaller(context).deleteInstalled(id)
             _loadProgress.value = "Model șters din stocare"
         }
+    }
+
+    suspend fun releaseAndAwait() = withContext(NonCancellable + Dispatchers.IO) {
+        closed = true
+        _isLoaded.value = false
+        _tokensPerSecond.value = 0f
+        lock.withLock {
+            engine?.free()
+            engine = null
+            loadedId = null
+        }
+        scope.cancel()
     }
 
     fun release() {
