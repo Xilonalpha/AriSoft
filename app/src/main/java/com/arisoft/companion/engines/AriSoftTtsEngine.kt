@@ -152,16 +152,13 @@ class AriSoftTtsEngine(
             @Deprecated("Deprecated in Java")
             override fun onError(utteranceId: String?) {
                 val id = utteranceId ?: return
-                if (id == activeLastUtteranceId) {
-                    completeCurrentSpeech(activeUtteranceTag.ifEmpty { id })
+                if (activeBatchPrefix.isNotEmpty() && id.startsWith(activeBatchPrefix)) {
+                    scope.launch { if (id.startsWith(activeBatchPrefix) && activeBatchPrefix.isNotEmpty()) { _statusLabel.value = "Eroare TTS"; stop() } }
                 }
             }
 
             override fun onError(utteranceId: String?, errorCode: Int) {
-                val id = utteranceId ?: return
-                if (id == activeLastUtteranceId) {
-                    completeCurrentSpeech(activeUtteranceTag.ifEmpty { id })
-                }
+                onError(utteranceId)
             }
         })
 
@@ -180,6 +177,9 @@ class AriSoftTtsEngine(
     }
 
     private fun completeCurrentSpeech(finishedTag: String) {
+        activeBatchPrefix = ""
+        activeLastUtteranceId = ""
+        activeUtteranceTag = ""
         fallbackWatchdogJob?.cancel()
         abandonAudioFocus()
         _isSpeaking.value = false
@@ -225,6 +225,7 @@ class AriSoftTtsEngine(
         // 1. Notificăm IMEDIAT VoiceAssistantEngine că AriSoft vorbește, ca microfonul să fie oprit
         val batchToken = UUID.randomUUID().toString().take(8)
         val batchPrefix = "${utteranceTag}_${batchToken}_"
+        activeLastUtteranceId = ""
         activeBatchPrefix = batchPrefix
         activeUtteranceTag = utteranceTag
         _isSpeaking.value = true
@@ -257,7 +258,11 @@ class AriSoftTtsEngine(
         chunks.forEachIndexed { index, sentence ->
             val queueMode = if (index == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
             val chunkId = "${batchPrefix}$index"
-            engine.speak(sentence, queueMode, params, chunkId)
+            if (engine.speak(sentence, queueMode, params, chunkId) != TextToSpeech.SUCCESS) {
+                _statusLabel.value = "Eroare la trimiterea textului către TTS"
+                stop()
+                return false
+            }
         }
 
         scheduleWatchdog(cleaned.length, lastId, utteranceTag)
@@ -285,10 +290,11 @@ class AriSoftTtsEngine(
         fallbackWatchdogJob?.cancel()
         fallbackWatchdogJob = scope.launch {
             val rateFactor = (1.0f / _speechRate.value.coerceAtLeast(0.5f))
-            val estimatedMs = ((totalChars * 75L * rateFactor).toLong() + 1200L).coerceIn(2500L, 32_000L)
+            val estimatedMs = ((totalChars * 75L * rateFactor).toLong() + 1200L).coerceIn(2500L, 600_000L)
             delay(estimatedMs)
             if (_isSpeaking.value && activeLastUtteranceId == expectedLastId) {
-                completeCurrentSpeech(expectedTag)
+                _statusLabel.value = "TTS: timeout, redare neconfirmată"
+                stop()
             }
         }
     }
@@ -302,7 +308,7 @@ class AriSoftTtsEngine(
             .replace(Regex("\\[(.*?)]\\(.*?\\)"), "$1")
             .replace(Regex("\\s+"), " ")
             .trim()
-            .take(1200)
+
     }
 
     private fun splitIntoChunks(text: String, maxChunkLen: Int): List<String> {
