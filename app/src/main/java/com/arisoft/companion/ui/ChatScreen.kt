@@ -133,6 +133,7 @@ fun ChatScreen(state: AriSoftUiState, onIntent: (AriSoftIntent) -> Unit) {
                 )
             },
             onMicClick = { onIntent(AriSoftIntent.TriggerDirectVoiceListen) },
+            onStop = { onIntent(AriSoftIntent.StopGeneration) },
             onSend = {
                 keyboard?.hide()
                 onIntent(
@@ -379,7 +380,8 @@ fun ChatInputBar(
     onTextChange: (String) -> Unit,
     onAttachImage: () -> Unit,
     onMicClick: () -> Unit,
-    onSend: () -> Unit
+    onSend: () -> Unit,
+    onStop: () -> Unit = {}
 ) {
     Surface(
         color = AriSoftDarkNavy,
@@ -452,6 +454,9 @@ fun ChatInputBar(
 
             Spacer(Modifier.width(6.dp))
 
+            if (isLoading) {
+                TextButton(onClick = onStop, modifier = Modifier.testTag("stop_generation_button")) { Text("Stop") }
+            }
             val canSend = (text.isNotBlank() || hasAttachment) && !isLoading
             IconButton(
                 onClick = { if (canSend) onSend() },
