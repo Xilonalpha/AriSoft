@@ -35,7 +35,7 @@ class AgentMissionService : Service() {
         startForeground(7812, Notification.Builder(this, "agent_mission")
             .setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("AriSoft agent")
             .setContentText("Mission running").setOngoing(true)
-            .addAction(Notification.Action.Builder(null, "Stop",
+            .addAction(Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel, "Stop",
                 android.app.PendingIntent.getService(this, 7813, Intent(this, AgentMissionService::class.java).setAction("STOP_MISSION"),
                     android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT)).build())
             .build())
@@ -61,6 +61,10 @@ class AgentMissionService : Service() {
                     task = prior.copy(status = TaskStatus.THINKING, finalResult = "")
                 }
                 checkpoint()
+                if (intent?.getBooleanExtra("local", false) == true) {
+                    offline.initModel()
+                    check(offline.isLoaded.value) { "Selected local model could not be loaded" }
+                }
                 val result = engine.executeTask(goal = task.goal, previousSteps = task.steps, memories = repo.memoriesFlow.first(),
                     preferClaude = intent?.getBooleanExtra("claude", false) == true,
                     preferLocalLlm = intent?.getBooleanExtra("local", false) == true,
