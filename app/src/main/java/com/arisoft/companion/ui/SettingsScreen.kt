@@ -221,6 +221,29 @@ fun SettingsScreen(state: AriSoftUiState, onIntent: (AriSoftIntent) -> Unit) {
             )
         }
 
+        val voiceContext = androidx.compose.ui.platform.LocalContext.current
+        val voicePrefs = remember(voiceContext) { voiceContext.getSharedPreferences("arisoft_voice_preferences", android.content.Context.MODE_PRIVATE) }
+        var languageDraft by remember { mutableStateOf(voicePrefs.getString("speech_language", "") ?: "") }
+        var bargeEnabled by remember { mutableStateOf(voicePrefs.getBoolean("neural_barge_in", true)) }
+        var languageError by remember { mutableStateOf(false) }
+        SettingsCard(title = "Voice language & interruption") {
+            OutlinedTextField(value = languageDraft, onValueChange = { languageDraft = it; languageError = false },
+                label = { Text("Language tag (empty = automatic)") }, singleLine = true, isError = languageError)
+            Button(onClick = {
+                val tag = languageDraft.trim()
+                val locale = java.util.Locale.forLanguageTag(tag)
+                languageError = tag.isNotEmpty() && (locale.language.isBlank() || locale.language == "und")
+                if (!languageError) voicePrefs.edit().putString("speech_language", tag.takeIf { it.isNotEmpty() }?.let { locale.toLanguageTag() }).apply()
+            }) { Text("Save language") }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Neural interruption", modifier = Modifier.weight(1f))
+                Switch(checked = bargeEnabled, onCheckedChange = {
+                    bargeEnabled = it
+                    voicePrefs.edit().putBoolean("neural_barge_in", it).apply()
+                })
+            }
+        }
+
         // ── 3B. Android TextToSpeech (TTS) & Voice Assistant ────────
         SettingsCard(title = "🔊 Motor Vocal Android TextToSpeech (TTS)") {
             Text(
