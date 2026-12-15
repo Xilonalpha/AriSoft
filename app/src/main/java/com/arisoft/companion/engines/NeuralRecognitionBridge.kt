@@ -4,7 +4,7 @@ package com.arisoft.companion.engines
 internal class NeuralRecognitionBridge(
     private val factory: () -> StreamingPcmRecognizer,
     private val onTranscript: (String) -> Unit,
-    private val languageTag: String = "ro-RO"
+    private val languageTag: String = java.util.Locale.getDefault().toLanguageTag()
 ) : AutoCloseable {
     private var active: PcmRecognitionSession? = null
 
