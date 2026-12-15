@@ -10,6 +10,26 @@ import java.util.Locale
 internal class JarvisDeviceCommands(private val context: Context) {
     fun execute(raw: String): String? {
         val q = raw.trim().trimEnd('.', '!').lowercase(Locale.ROOT)
+        val torch = when (q) {
+            "aprinde lanterna", "pornește lanterna", "porneste lanterna", "turn on flashlight", "accendi la torcia" -> true
+            "stinge lanterna", "oprește lanterna", "opreste lanterna", "turn off flashlight", "spegni la torcia" -> false
+            else -> null
+        }
+        if (torch != null) return runCatching {
+            val camera = context.getSystemService(android.hardware.camera2.CameraManager::class.java) ?: error("Camera unavailable")
+            val id = camera.cameraIdList.firstOrNull {
+                val characteristics = camera.getCameraCharacteristics(it)
+                characteristics.get(android.hardware.camera2.CameraCharacteristics.FLASH_INFO_AVAILABLE) == true &&
+                    characteristics.get(android.hardware.camera2.CameraCharacteristics.LENS_FACING) == android.hardware.camera2.CameraCharacteristics.LENS_FACING_BACK
+            } ?: return "Flashlight unavailable."
+            camera.setTorchMode(id, torch)
+            if (torch) "Flashlight activation requested." else "Flashlight deactivation requested."
+        }.getOrElse { "Flashlight unavailable or permission denied." }
+        if (q in setOf("deschide calendarul", "open calendar", "apri il calendario")) return runCatching {
+            val uri = android.content.ContentUris.withAppendedId(android.provider.CalendarContract.CONTENT_URI.buildUpon().appendPath("time").build(), System.currentTimeMillis())
+            context.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            "Calendar opened."
+        }.getOrElse { "Calendar unavailable." }
         val volume = when (q) {
             "crește volumul", "mareste volumul", "increase volume", "alza il volume" -> AudioManager.ADJUST_RAISE
             "scade volumul", "redu volumul", "decrease volume", "abbassa il volume" -> AudioManager.ADJUST_LOWER
