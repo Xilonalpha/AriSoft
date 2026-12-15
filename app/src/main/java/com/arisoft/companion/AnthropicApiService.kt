@@ -13,7 +13,7 @@ import java.util.concurrent.TimeUnit
 class AnthropicApiService {
 
     companion object {
-        var API_KEY: String = ""
+        @Volatile var API_KEY: String = ""
         private const val ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
         // Header-ul oficial de protocol REST Anthropic v1
         private val PROTOCOL_HEADER = listOf("2023", "06", "01").joinToString("-")
@@ -28,6 +28,9 @@ class AnthropicApiService {
         .connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(90, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
+        .callTimeout(120, TimeUnit.SECONDS)
+        .followRedirects(false)
+        .followSslRedirects(false)
         .build()
 
     suspend fun sendMessage(
@@ -40,12 +43,14 @@ class AnthropicApiService {
         if (!isConfigured()) {
             return@withContext HybridFreeAi.send(messages)
         }
+        if (messages.none { it.role == MessageRole.USER && (it.content.isNotBlank() || it.imageBase64 != null) }) return@withContext Result.failure(IllegalArgumentException("Mesaj utilizator absent"))
         val lastUserPrompt = messages.lastOrNull { it.role == MessageRole.USER }?.content ?: ""
 
         // Cautare web live multi-sursa (DuckDuckGo + Wikipedia RO/EN)
         val webContext = if (useWebSearch && lastUserPrompt.isNotBlank()) {
             fetchWebSearchContext(lastUserPrompt)
         } else ""
+        if (useWebSearch && webContext.isBlank()) return@withContext Result.failure(IllegalStateException("Căutarea web nu a furnizat rezultate"))
 
         val temporalBlock = "\n\n" + AriSoftTemporalContext.systemTemporalDirective()
 
@@ -57,13 +62,13 @@ class AnthropicApiService {
             } else ""
 
             val webBlock = if (webContext.isNotBlank()) {
-                "\n\n[REZULTATE CĂUTARE WEB LIVE ÎN 2026]\n$webContext"
+                "\n\n[CONTEXT WEB NECONFIRMAT INDEPENDENT]\n$webContext"
             } else ""
 
             val fullSystem = systemPrompt + temporalBlock + memoryBlock + webBlock
 
             val apiMessages = buildJsonArray {
-                messages.takeLast(20).forEach { msg ->
+                messages.filter { !it.isThinking }.takeLast(20).forEach { msg ->
                     if (msg.role != MessageRole.SYSTEM) {
                         addJsonObject {
                             put("role", if (msg.role == MessageRole.USER) "user" else "assistant")
@@ -178,6 +183,7 @@ class AnthropicApiService {
                 val url = "https://api.duckduckgo.com/?q=$encoded&format=json&no_html=1&skip_disambig=1"
                 val req = Request.Builder().url(url).header("User-Agent", "AriSoft-Android/2026.2").build()
                 client.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use
                     val raw = resp.body?.string() ?: ""
                     if (raw.isNotBlank()) {
                         val obj = json.parseToJsonElement(raw).jsonObject
@@ -318,6 +324,7 @@ class AnthropicApiService {
             val searchUrl = "https://$lang.wikipedia.org/w/api.php?action=query&list=search&srsearch=$encoded&utf8=&format=json&srlimit=3"
             val req = Request.Builder().url(searchUrl).header("User-Agent", "AriSoft-Android/2026.2").build()
             client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return ""
                 val raw = resp.body?.string() ?: return ""
                 val root = json.parseToJsonElement(raw).jsonObject
                 val items = root["query"]?.jsonObject?.get("search")?.jsonArray ?: return ""
@@ -339,13 +346,14 @@ class AnthropicApiService {
     // ── Citire directa continut URL / API JSON ────────────────────
     internal fun fetchUrlContent(url: String): String {
         return try {
-            val cleanUrl = if (url.startsWith("http")) url else "https://$url"
+            val cleanUrl = if (url.startsWith("https://")) url else if (url.contains("://")) return "Doar HTTPS este permis" else "https://$url"
             val req = Request.Builder()
                 .url(cleanUrl)
                 .header("User-Agent", "Mozilla/5.0 (Android 16; Mobile; AriSoft/2026.2)")
                 .build()
             client.newCall(req).execute().use { resp ->
-                val body = resp.body?.string() ?: return "Răspuns gol de la $cleanUrl"
+                if (!resp.isSuccessful) return "Eroare HTTP ${resp.code} pentru $cleanUrl"
+                val body = resp.peekBody(512L * 1024).string()
                 body.replace(Regex("<script[\\s\\S]*?</script>"), " ")
                     .replace(Regex("<style[\\s\\S]*?</style>"), " ")
                     .replace(Regex("<[^>]+>"), " ")
