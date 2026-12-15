@@ -46,10 +46,25 @@ class VoiceAssistantEngine(
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var speechRecognizer: SpeechRecognizer? = null
-    // Experimental; enable only after acoustic validation on the target device.
-    var neuralBargeInEnabled = false
-    var speechLanguageTag: String? = null
-    var automaticLanguageDetection: Boolean = true
+    private val voicePreferences = context.getSharedPreferences("arisoft_voice_preferences", Context.MODE_PRIVATE)
+    var neuralBargeInEnabled = voicePreferences.getBoolean("neural_barge_in", true)
+        set(value) {
+            field = value
+            voicePreferences.edit().putBoolean("neural_barge_in", value).apply()
+            if (!value) mainHandler.post { bargeIn.disarm() }
+        }
+    var speechLanguageTag: String? = voicePreferences.getString("speech_language", null)
+        set(value) {
+            val normalized = value?.trim()?.takeIf { it.isNotEmpty() }?.let { Locale.forLanguageTag(it) }
+            require(normalized == null || (normalized.language.isNotBlank() && normalized.language != "und"))
+            field = normalized?.toLanguageTag()
+            voicePreferences.edit().putString("speech_language", field).apply()
+        }
+    var automaticLanguageDetection: Boolean = voicePreferences.getBoolean("auto_language", true)
+        set(value) {
+            field = value
+            voicePreferences.edit().putBoolean("auto_language", value).apply()
+        }
     private val _detectedLanguage = MutableStateFlow<String?>(null)
     val detectedLanguage: StateFlow<String?> = _detectedLanguage.asStateFlow()
     private val bargeIn = BargeInController(context, onInterrupted = {
