@@ -49,6 +49,9 @@ class VoiceAssistantEngine(
     // Experimental; enable only after acoustic validation on the target device.
     var neuralBargeInEnabled = false
     var speechLanguageTag: String? = null
+    var automaticLanguageDetection: Boolean = true
+    private val _detectedLanguage = MutableStateFlow<String?>(null)
+    val detectedLanguage: StateFlow<String?> = _detectedLanguage.asStateFlow()
     private val bargeIn = BargeInController(context, onInterrupted = {
         if (isEnabled && isPausedForTtsSpeaking) onBargeIn()
     }, onFailure = { error ->
@@ -280,6 +283,9 @@ class VoiceAssistantEngine(
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE, speechLanguageTag ?: Locale.getDefault().toLanguageTag())
                     
+                    if (android.os.Build.VERSION.SDK_INT >= 34 && automaticLanguageDetection && speechLanguageTag == null) {
+                        putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_DETECTION, true)
+                    }
                     putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                     putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
                     putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
@@ -392,6 +398,13 @@ class VoiceAssistantEngine(
             }
         }
 
+        override fun onLanguageDetection(results: Bundle) {
+            if (android.os.Build.VERSION.SDK_INT < 34 || !isEnabled || isPausedForTtsSpeaking) return
+            val confidence = results.getInt(SpeechRecognizer.LANGUAGE_DETECTION_CONFIDENCE_LEVEL, 0)
+            if (confidence >= SpeechRecognizer.LANGUAGE_DETECTION_CONFIDENCE_LEVEL_CONFIDENT) {
+                _detectedLanguage.value = results.getString(SpeechRecognizer.DETECTED_LANGUAGE)
+            }
+        }
         override fun onEvent(eventType: Int, params: Bundle?) {}
     }
 
