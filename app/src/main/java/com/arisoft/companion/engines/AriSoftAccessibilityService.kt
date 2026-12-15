@@ -203,6 +203,23 @@ class AriSoftAccessibilityService : AccessibilityService() {
         }
     }
 
+    fun clickExactAgentNode(expectedPackage: String, resourceId: String): Boolean {
+        if (expectedPackage.isBlank() || !resourceId.startsWith("$expectedPackage:id/")) return false
+        // Restrict generic autonomous clicks to AriSoft's own interface.
+        if (expectedPackage != packageName) return false
+        if (getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked) return false
+        val root = rootInActiveWindow ?: return false
+        if (root.packageName?.toString() != expectedPackage) return false
+        val matches = root.findAccessibilityNodeInfosByViewId(resourceId).filter {
+            it.isVisibleToUser && it.isEnabled && it.isClickable && !it.isPassword && !it.isEditable &&
+                it.packageName?.toString() == expectedPackage
+        }
+        val node = matches.singleOrNull() ?: return false
+        if (!node.refresh() || !node.isVisibleToUser || !node.isEnabled || !node.isClickable || node.isPassword || node.isEditable) return false
+        if (rootInActiveWindow?.packageName?.toString() != expectedPackage) return false
+        return node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+    }
+
     fun refreshScreenSnapshot(fallbackPkg: String = ""): LiveScreenSnapshot {
         val (screenW, screenH) = getLiveDisplaySize()
         val isLand = screenW > screenH
