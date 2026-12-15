@@ -100,11 +100,8 @@ class AnthropicApiService {
                 put("max_tokens", if (useThinking) 4096 else 2048)
                 put("system", fullSystem)
                 put("messages", apiMessages)
-                if (useThinking) {
-                    putJsonObject("thinking") {
-                        put("type", "enabled")
-                        put("budget_tokens", 1024)
-                    }
+                putJsonObject("thinking") {
+                    put("type", if (useThinking) "adaptive" else "disabled")
                 }
             }.toString()
 
