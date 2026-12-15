@@ -348,6 +348,8 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
             }
             is AriSoftIntent.ToggleVoiceOverlay -> _state.update { it.copy(showVoiceOverlay = intent.show) }
             is AriSoftIntent.TriggerDirectVoiceListen -> {
+                chatJob?.cancel()
+                _state.update { it.copy(isLoading = false, streamingText = "") }
                 voiceCommandJob?.cancel()
                 stopMediaPlayerOnly()
                 ttsEngine.stop()
@@ -1832,6 +1834,7 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
     private fun newSession() {
         chatJob?.cancel()
         voiceCommandJob?.cancel()
+        ttsEngine.stop()
         val savedMessages = currentMessages.toList()
         val savedEngine = _state.value.selectedEngine
         if (savedMessages.isNotEmpty()) {
@@ -1857,6 +1860,7 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
     private fun loadSession(session: ConversationSession) {
         chatJob?.cancel()
         voiceCommandJob?.cancel()
+        ttsEngine.stop()
         currentMessages.clear()
         currentMessages.addAll(session.messages)
         _state.update {
