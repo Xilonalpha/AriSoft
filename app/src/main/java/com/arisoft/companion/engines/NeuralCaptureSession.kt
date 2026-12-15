@@ -1,0 +1,65 @@
+package com.arisoft.companion.engines
+
+import android.content.Context
+import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
+
+/** Single-use session; callbacks execute on the worker, not the UI thread. */
+internal class NeuralCaptureSession(
+    context: Context,
+    private val onProbability: (Float) -> Unit,
+    private val onFailure: (Exception) -> Unit
+) : AutoCloseable {
+    private val app = context.applicationContext
+    private val running = AtomicBoolean(false)
+    private var started = false
+    private var closed = false
+
+    @Synchronized
+    fun start() {
+        check(!started && !closed)
+        started = true
+        running.set(true)
+        Thread({
+            try {
+                val model = File.createTempFile("silero-", ".onnx", app.cacheDir)
+                try {
+                    app.assets.open("models/silero_vad.onnx").use { input ->
+                        model.outputStream().use { input.copyTo(it) }
+                    }
+                    NeuralVoiceDetector(model.absolutePath).use { detector ->
+                        EchoCancelledCapture().use { capture ->
+                            if (running.get()) {
+                                capture.start()
+                                val assembler = PcmFrameAssembler()
+                                val buffer = ShortArray(1024)
+                                while (running.get()) {
+                                    val count = capture.readFrame(buffer)
+                                    if (count == 0) Thread.sleep(5)
+                                    else assembler.accept(buffer, count) { frame ->
+                                        if (running.get()) {
+                                            val p = detector.probability(frame)
+                                            if (running.get()) onProbability(p)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } finally {
+                    model.delete()
+                }
+            } catch (e: Exception) {
+                if (running.get()) onFailure(e)
+            } finally {
+                running.set(false)
+            }
+        }, "AriSoft-NeuralCapture").start()
+    }
+
+    @Synchronized
+    override fun close() {
+        closed = true
+        running.set(false)
+    }
+}
