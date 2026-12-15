@@ -8,7 +8,14 @@ object WakePhrase {
     }
     fun commandAfter(text: String, phrase: String): String? {
         val input = normalize(text)
-        val prefix = normalize(phrase)
+        val configured = normalize(phrase)
+        val candidates = if (configured.equals(DEFAULT, ignoreCase = true)) {
+            listOf(configured, "Hey AriSoft", "Hi AriSoft", "Ciao AriSoft", "Hola AriSoft", "Salut AriSoft", "Hallo AriSoft", "AriSoft")
+        } else listOf(configured)
+        val prefix = candidates.firstOrNull { candidate ->
+            input.startsWith(candidate, ignoreCase = true) &&
+                (input.length == candidate.length || input[candidate.length] in " ,.!?:;-")
+        } ?: return null
         if (!valid(prefix) || !input.startsWith(prefix, ignoreCase = true)) return null
         val rest = input.drop(prefix.length)
         if (rest.isNotEmpty() && rest.first() !in " ,.!?:;-") return null
