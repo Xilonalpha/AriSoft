@@ -150,6 +150,10 @@ class AriSoftAccessibilityService : AccessibilityService() {
             instance = null
         }
         _isServiceConnected.value = false
+        _latestSnapshot.value = LiveScreenSnapshot(timestamp = 0L)
+        _lastForegroundPackage.value = ""
+        lastCapturedBitmap = null
+        previousFrameLumaSignature = null
     }
 
     /**
@@ -160,18 +164,18 @@ class AriSoftAccessibilityService : AccessibilityService() {
             val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 val bounds = wm.currentWindowMetrics.bounds
-                val w = bounds.width().coerceAtLeast(480)
-                val h = bounds.height().coerceAtLeast(480)
+                val w = bounds.width()
+                val h = bounds.height()
                 w to h
             } else {
                 val dm = DisplayMetrics()
                 @Suppress("DEPRECATION")
                 wm.defaultDisplay.getRealMetrics(dm)
-                dm.widthPixels.coerceAtLeast(480) to dm.heightPixels.coerceAtLeast(480)
+                dm.widthPixels to dm.heightPixels
             }
         } catch (_: Exception) {
             val dm = resources.displayMetrics
-            dm.widthPixels.coerceAtLeast(720) to dm.heightPixels.coerceAtLeast(1280)
+            dm.widthPixels to dm.heightPixels
         }
     }
 
@@ -180,34 +184,14 @@ class AriSoftAccessibilityService : AccessibilityService() {
         val isLand = screenW > screenH
 
         val collected = mutableListOf<ScreenUiElement>()
-        var detectedPkg = fallbackPkg.ifBlank { _lastForegroundPackage.value }
+        var detectedPkg = ""
 
-        // 1. Inspectăm toate ferestrele interactive (inclusiv dialoguri peste jocuri)
-        try {
-            val allWindows = windows
-            if (!allWindows.isNullOrEmpty()) {
-                for (win in allWindows) {
-                    val root = try { win.root } catch (_: Exception) { null } ?: continue
-                    val rPkg = root.packageName?.toString().orEmpty()
-                    if (rPkg.isNotBlank() &&
-                        !rPkg.contains("systemui", ignoreCase = true) &&
-                        !rPkg.contains("inputmethod", ignoreCase = true)
-                    ) {
-                        detectedPkg = rPkg
-                    }
-                    traverseNode(root, collected, 0)
-                }
-            }
-        } catch (_: Exception) {}
-
-        // 2. Fallback / completare cu rootInActiveWindow
+        // Inspect only the active window.
         try {
             val activeRoot = rootInActiveWindow
             if (activeRoot != null) {
                 val rPkg = activeRoot.packageName?.toString().orEmpty()
-                if (rPkg.isNotBlank() &&
-                    !rPkg.contains("systemui", ignoreCase = true)
-                ) {
+                if (rPkg.isNotBlank()) {
                     detectedPkg = rPkg
                 }
                 if (collected.isEmpty()) {
@@ -242,8 +226,9 @@ class AriSoftAccessibilityService : AccessibilityService() {
         depth: Int
     ) {
         if (node == null || depth > 16 || out.size >= 100) return
-        val txt = node.text?.toString()?.trim() ?: ""
-        val desc = node.contentDescription?.toString()?.trim() ?: ""
+        if (node.isPassword || !node.isVisibleToUser) return
+        val txt = if (node.isEditable) "" else node.text?.toString()?.trim().orEmpty()
+        val desc = if (node.isEditable) "" else node.contentDescription?.toString()?.trim().orEmpty()
         val cls = node.className?.toString()?.substringAfterLast('.') ?: "View"
         val id = node.viewIdResourceName?.substringAfterLast('/') ?: ""
 
@@ -296,7 +281,7 @@ class AriSoftAccessibilityService : AccessibilityService() {
             return projectedBmp
         }
 
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return lastCapturedBitmap
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
         val now = System.currentTimeMillis()
         // Respectăm rata de captură Android (~650ms între screenshot-uri)
         if (now - lastCaptureTimeMs < 650L && lastCapturedBitmap != null) {
@@ -326,19 +311,19 @@ class AriSoftAccessibilityService : AccessibilityService() {
                             lastCapturedBitmap = swBitmap
                             lastCaptureTimeMs = System.currentTimeMillis()
                         }
-                        deferred.complete(swBitmap ?: lastCapturedBitmap)
+                        deferred.complete(swBitmap)
                     }
 
                     override fun onFailure(errorCode: Int) {
-                        deferred.complete(lastCapturedBitmap)
+                        deferred.complete(null)
                     }
                 }
             )
         } catch (_: Exception) {
-            deferred.complete(lastCapturedBitmap)
+            deferred.complete(null)
         }
 
-        return withTimeoutOrNull(900L) { deferred.await() } ?: lastCapturedBitmap
+        return withTimeoutOrNull(900L) { deferred.await() }
     }
 
     /**
@@ -672,7 +657,7 @@ class AriSoftAccessibilityService : AccessibilityService() {
             val ey = ((enemySumY / enemyWeight) / bh.toFloat()) * dispH
             ex to ey
         } else {
-            bestButtonPoint
+            null
         }
         val targetInCrosshair = crosshairHits >= 2
 
@@ -805,7 +790,7 @@ class AriSoftAccessibilityService : AccessibilityService() {
                 .build()
             dispatchGesture(gesture, null, null)
         } catch (_: Exception) {
-            performTap(attackX, attackY, 105L)
+            false
         }
     }
 
@@ -817,11 +802,13 @@ class AriSoftAccessibilityService : AccessibilityService() {
             null
         } ?: return false
 
-        return findAndClick(root, keywords.map { it.lowercase() })
+        val terms = keywords.map { it.trim().lowercase() }.filter { it.isNotBlank() }
+        if (terms.isEmpty()) return false
+        return findAndClick(root, terms)
     }
 
     private fun findAndClick(node: AccessibilityNodeInfo?, keywords: List<String>): Boolean {
-        if (node == null) return false
+        if (node == null || node.isPassword || !node.isVisibleToUser) return false
         val txt = node.text?.toString()?.lowercase() ?: ""
         val desc = node.contentDescription?.toString()?.lowercase() ?: ""
         val viewId = node.viewIdResourceName?.lowercase() ?: ""
@@ -867,7 +854,7 @@ class AriSoftAccessibilityService : AccessibilityService() {
 
     private fun findAndSetText(node: AccessibilityNodeInfo?, text: String): Boolean {
         if (node == null) return false
-        if (node.isEditable) {
+        if (node.isEditable && node.isFocused && !node.isPassword && node.isVisibleToUser) {
             val args = Bundle().apply {
                 putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
             }
