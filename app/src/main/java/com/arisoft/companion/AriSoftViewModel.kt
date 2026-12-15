@@ -821,12 +821,14 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
         val requestState = _state.value
         chatJob = viewModelScope.launch {
           try {
-            val s = requestState
+            var s = requestState
             if (s.autoGenesisEnabled) {
-                val analysis = genesis.analyzeSession(listOf(userMsg), _state.value.memories, s.systemPrompt)
+                val analysis = genesis.analyzeSession(listOf(userMsg), s.memories, s.systemPrompt)
                 val entries = analysis.newMemories + analysis.updatedMemories
                 if (entries.isNotEmpty()) {
                     for (entry in entries) repo.addMemory(entry)
+                    val merged = entries + s.memories.filterNot { old -> entries.any { it.key.equals(old.key, ignoreCase = true) } }
+                    s = s.copy(memories = merged)
                     _state.update { it.copy(genesisNotification = analysis.sessionSummary) }
                 }
             }
@@ -929,7 +931,6 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
                         speakText(cleaned, "chat_auto_tts")
                     }
 
-                    val lowerContent = content.lowercase()
 
                 },
                 onFailure = { err ->
