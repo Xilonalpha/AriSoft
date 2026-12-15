@@ -104,63 +104,19 @@ class AriSoftTtsEngine(
             engine.setAudioAttributes(attrs)
         } catch (_: Exception) {}
 
-        val roLocale = Locale("ro", "RO")
-        val roResult = engine.setLanguage(roLocale)
-        val chosenLocaleLabel = if (roResult != TextToSpeech.LANG_MISSING_DATA && roResult != TextToSpeech.LANG_NOT_SUPPORTED) {
-            "Română (ro-RO)"
+        val preferred = Locale.getDefault()
+        val result = engine.setLanguage(preferred)
+        val chosenLocaleLabel = if (result >= TextToSpeech.LANG_AVAILABLE) {
+            "${preferred.displayLanguage} (${preferred.toLanguageTag()})"
         } else {
-            val defLocale = Locale.getDefault()
-            val defResult = engine.setLanguage(defLocale)
-            if (defResult != TextToSpeech.LANG_MISSING_DATA && defResult != TextToSpeech.LANG_NOT_SUPPORTED) {
-                "${defLocale.displayLanguage} (${defLocale.toLanguageTag()})"
-            } else {
-                engine.setLanguage(Locale.US)
-                "English (en-US Fallback)"
+            val fallback = engine.setLanguage(Locale.US)
+            if (fallback >= TextToSpeech.LANG_AVAILABLE) "English (en-US fallback)"
+            else {
+                _isReady.value = false
+                _statusLabel.value = "TTS language unavailable"
+                return
             }
         }
-
-        engine.setSpeechRate(_speechRate.value)
-        engine.setPitch(_pitch.value)
-
-        engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-            override fun onStart(utteranceId: String?) {
-                val id = utteranceId ?: return
-                val currentPrefix = activeBatchPrefix
-                if (currentPrefix.isNotEmpty() && id.startsWith(currentPrefix)) {
-                    if (!_isSpeaking.value) {
-                        _isSpeaking.value = true
-                    }
-                }
-            }
-
-            override fun onDone(utteranceId: String?) {
-                val id = utteranceId ?: return
-                scope.launch {
-                    if (id == activeLastUtteranceId) completeCurrentSpeech(activeUtteranceTag.ifEmpty { id })
-                }
-            }
-
-            override fun onStop(utteranceId: String?, interrupted: Boolean) {
-                // Dacă redarea a fost întreruptă de un nou apel speak(QUEUE_FLUSH), NU declanșăm
-                // onSpeechFinished pentru vechiul mesaj ca să nu pornim microfonul peste noua voce!
-                val id = utteranceId ?: return
-                if (!interrupted && id == activeLastUtteranceId) {
-                    completeCurrentSpeech(activeUtteranceTag.ifEmpty { id })
-                }
-            }
-
-            @Deprecated("Deprecated in Java")
-            override fun onError(utteranceId: String?) {
-                val id = utteranceId ?: return
-                if (activeBatchPrefix.isNotEmpty() && id.startsWith(activeBatchPrefix)) {
-                    scope.launch { if (id.startsWith(activeBatchPrefix) && activeBatchPrefix.isNotEmpty()) { _statusLabel.value = "Eroare TTS"; stop() } }
-                }
-            }
-
-            override fun onError(utteranceId: String?, errorCode: Int) {
-                onError(utteranceId)
-            }
-        })
 
         _isReady.value = true
         _statusLabel.value = "Activ • Voce Unic-Sincronizată ($chosenLocaleLabel)"
