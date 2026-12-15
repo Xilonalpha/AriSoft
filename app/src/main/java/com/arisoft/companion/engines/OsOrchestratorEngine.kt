@@ -1639,7 +1639,7 @@ class OsOrchestratorEngine(private val context: Context) {
 
     suspend fun captureAgentOwnScreen(): String? = withContext(Dispatchers.Main) {
         val service = AriSoftAccessibilityService.instance ?: return@withContext null
-        if (service.refreshScreenSnapshot().activePackage != context.packageName) return@withContext null
+        if (service.rootInActiveWindow?.packageName?.toString() != context.packageName) return@withContext null
         // Fresh accessibility screenshot, not cached game/media projection frames.
         if (android.os.Build.VERSION.SDK_INT < 30) return@withContext null
         val result = kotlinx.coroutines.CompletableDeferred<String?>()
@@ -1656,7 +1656,14 @@ class OsOrchestratorEngine(private val context: Context) {
                         if (bitmap == null) { result.complete(null); return }
                         try {
                             val stream = java.io.ByteArrayOutputStream()
-                            bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 70, stream)
+                            val scale = minOf(1f, 1280f / maxOf(bitmap.width, bitmap.height))
+                            val resized = if (scale < 1f) android.graphics.Bitmap.createScaledBitmap(bitmap,
+                                (bitmap.width * scale).toInt().coerceAtLeast(1), (bitmap.height * scale).toInt().coerceAtLeast(1), true) else bitmap
+                            try {
+                                if (!resized.compress(android.graphics.Bitmap.CompressFormat.JPEG, 70, stream)) {
+                                    result.complete(null); return
+                                }
+                            } finally { if (resized !== bitmap) resized.recycle() }
                             result.complete(android.util.Base64.encodeToString(stream.toByteArray(), android.util.Base64.NO_WRAP))
                         } finally { bitmap.recycle() }
                     } catch (_: Exception) { result.complete(null) } finally { buffer.close() }
