@@ -65,10 +65,12 @@ data class MemoryEntry(
     val timestamp: Long = System.currentTimeMillis()
 )
 
+@Serializable
 enum class TaskStatus {
     IDLE, THINKING, EXECUTING, COMPLETED, FAILED
 }
 
+@Serializable
 data class AgentStep(
     val stepNumber: Int,
     val thought: String,
@@ -78,6 +80,7 @@ data class AgentStep(
     val durationMs: Long = 0L
 )
 
+@Serializable
 data class AgentTask(
     val id: String = UUID.randomUUID().toString(),
     val goal: String,
