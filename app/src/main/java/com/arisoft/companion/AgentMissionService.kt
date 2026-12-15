@@ -45,7 +45,7 @@ class AgentMissionService : Service() {
             val repo = AriSoftRepository(application)
             val mistral = MistralApiService()
             val anthropic = AnthropicApiService()
-            val offline = OfflineLlmEngine(application)
+            val offline = OfflineLlmEngine.shared(application)
             val engine = AutonomousAgentEngine(mistral, anthropic) { prompt, system ->
                 offline.generateOffline(prompt = prompt, systemPrompt = system)
             }
@@ -92,13 +92,10 @@ class AgentMissionService : Service() {
                 task = task.copy(status = TaskStatus.FAILED, finalResult = "Mission failed: ${e.message}")
                 checkpoint()
             } finally {
-                try {
-                    offline.releaseAndAwait()
-                } finally {
-                    _active.value = false
-                    stopForeground(STOP_FOREGROUND_REMOVE)
-                    stopSelf()
-                }
+                // The application owns the shared runtime; the UI may still use it.
+                _active.value = false
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
             }
         }
         return START_NOT_STICKY
