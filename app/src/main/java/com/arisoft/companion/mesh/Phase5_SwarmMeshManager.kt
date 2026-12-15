@@ -71,18 +71,35 @@ class SwarmMeshManager(private val context: Context) {
         if (_isRunning.value) return
         _isRunning.value = true
 
-        discoveryService.initialize()
-        appendLog("Doar descoperire noduri; transportul TCP este dezactivat până la autentificare.")
-        discoveryService.broadcastLocalCapabilities()
-        discoveryService.startDiscovery(::appendLog)
+        try {
+            discoveryService.initialize()
+            appendLog("Doar descoperire noduri; transportul TCP este dezactivat până la autentificare.")
+            discoveryService.broadcastLocalCapabilities()
+            discoveryService.startDiscovery(::appendLog)
+        } catch (e: Exception) {
+            _isRunning.value = false
+            _pipelineStatus.value = "Descoperire indisponibilă: ${e.message}"
+            appendLog(_pipelineStatus.value)
+            return
+        }
 
         heartbeatJob = scope.launch {
             while (isActive) {
-                val localSnap = profiler.snapshotLocalCapability()
-                _localCapability.value = localSnap
-                discoveryService.broadcastLocalCapabilities()
-                discoveryService.removeStalePeers(45_000L)
-                recomputeExecutionPlan()
+                try {
+                    _localCapability.value = profiler.snapshotLocalCapability()
+                    discoveryService.broadcastLocalCapabilities()
+                    discoveryService.removeStalePeers(45_000L)
+                    recomputeExecutionPlan()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    _currentPlan.value = null
+                    val status = "Actualizare Swarm eșuată: ${e.message}"
+                    if (_pipelineStatus.value != status) {
+                        _pipelineStatus.value = status
+                        appendLog(status)
+                    }
+                }
                 delay(5000L)
             }
         }
