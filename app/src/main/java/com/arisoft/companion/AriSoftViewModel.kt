@@ -733,24 +733,34 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
                 .trim()
             val msg = when {
                 target.contains("wifi") || target.contains("wi-fi") -> {
-                    runCatching { osOrchestratorEngine.openSystemSettings("wifi") }
-                    "✅ **[OS Orchestrator]** Am deschis setările **Wi-Fi** ale telefonului."
+                    runCatching { osOrchestratorEngine.openSystemSettings("wifi") }.fold(
+                        onSuccess = { "Solicitare de deschidere transmisă către Android." },
+                        onFailure = { "Deschiderea a eșuat." }
+                    )
                 }
                 target.contains("bluetooth") -> {
-                    runCatching { osOrchestratorEngine.openSystemSettings("bluetooth") }
-                    "✅ **[OS Orchestrator]** Am deschis setările **Bluetooth** ale telefonului."
+                    runCatching { osOrchestratorEngine.openSystemSettings("bluetooth") }.fold(
+                        onSuccess = { "Solicitare de deschidere transmisă către Android." },
+                        onFailure = { "Deschiderea a eșuat." }
+                    )
                 }
                 target.contains("accesibilitate") || target.contains("accessibility") -> {
-                    runCatching { osOrchestratorEngine.openAccessibilitySettings() }
-                    "✅ **[OS Orchestrator]** Am deschis setările de **Accesibilitate (Viziune Ecran & Autopilot)**."
+                    runCatching { osOrchestratorEngine.openAccessibilitySettings() }.fold(
+                        onSuccess = { "Solicitare de deschidere transmisă către Android." },
+                        onFailure = { "Deschiderea a eșuat." }
+                    )
                 }
                 target.contains("setări") || target.contains("setari") -> {
-                    runCatching { osOrchestratorEngine.openSystemSettings() }
-                    "✅ **[OS Orchestrator]** Am deschis **Setările de Sistem** Android."
+                    runCatching { osOrchestratorEngine.openSystemSettings() }.fold(
+                        onSuccess = { "Solicitare de deschidere transmisă către Android." },
+                        onFailure = { "Deschiderea a eșuat." }
+                    )
                 }
                 target.contains("google") || target.contains("browser") -> {
-                    runCatching { osOrchestratorEngine.openUrl("https://www.google.com") }
-                    "✅ **[OS Orchestrator]** Am deschis **Google** în browser."
+                    runCatching { osOrchestratorEngine.openUrl("https://www.google.com") }.fold(
+                        onSuccess = { "Solicitare de deschidere transmisă către Android." },
+                        onFailure = { "Deschiderea a eșuat." }
+                    )
                 }
                 target.length in 2..30 -> {
                     val launched = osOrchestratorEngine.launchApp(target)
@@ -1111,7 +1121,7 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
                         it.copy(
                             editorCode = fixedCode,
                             isGeneratingCode = false,
-                            genesisNotification = "🔧 Bug reparat: $explanation"
+                            genesisNotification = "🔧 Propunere de reparare necompilată: $explanation"
                         )
                     }
                 },
@@ -1143,7 +1153,7 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
                         it.copy(
                             editorCode = optimized,
                             isGeneratingCode = false,
-                            genesisNotification = "⚡ Cod optimizat cu succes!"
+                            genesisNotification = "⚡ Propunere de optimizare nevalidată prin teste."
                         )
                     }
                 },
@@ -1474,7 +1484,14 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
 
         voiceCommandJob = viewModelScope.launch {
             // 0. Mai întâi verificăm toate uneltele operaționale (WhatsApp, YouTube, Screen Vision, Game Bot, Video, Poză, Cod Complet)
-            val toolOutcome = runCatching { tryExecuteChatOperationalTool(command) }.getOrNull()
+            val toolOutcome = try {
+                tryExecuteChatOperationalTool(command)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                finishVoiceCommandWithSpeech(command, "Operațiunea a eșuat; rezultatul nu este confirmat.")
+                return@launch
+            }
             if (toolOutcome != null) {
                 finishVoiceCommandWithSpeech(command, toolOutcome.first, toolOutcome.second)
                 return@launch
@@ -1498,26 +1515,26 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
                 }
 
                 lower.contains("wifi") || lower.contains("wi-fi") || (lower.contains("internet") && lower.contains("set")) -> {
-                    runCatching { osOrchestratorEngine.openSystemSettings("wifi") }
-                    finishVoiceCommandWithSpeech(command, "Am deschis setările Wi-Fi pe telefon.")
+                    val opened = runCatching { osOrchestratorEngine.openSystemSettings("wifi") }.isSuccess
+                    finishVoiceCommandWithSpeech(command, if (opened) "Solicitare de deschidere transmisă către Android." else "Deschiderea a eșuat.")
                     return@launch
                 }
 
                 lower.contains("bluetooth") && (lower.contains("set") || lower.contains("deschide") || lower.contains("pornește")) -> {
-                    runCatching { osOrchestratorEngine.openSystemSettings("bluetooth") }
-                    finishVoiceCommandWithSpeech(command, "Am deschis setările Bluetooth.")
+                    val opened = runCatching { osOrchestratorEngine.openSystemSettings("bluetooth") }.isSuccess
+                    finishVoiceCommandWithSpeech(command, if (opened) "Solicitare de deschidere transmisă către Android." else "Deschiderea a eșuat.")
                     return@launch
                 }
 
                 lower.contains("luminozitate") || (lower.contains("ecran") && lower.contains("set")) -> {
-                    runCatching { osOrchestratorEngine.openSystemSettings() }
-                    finishVoiceCommandWithSpeech(command, "Am deschis setările de sistem și afișaj.")
+                    val opened = runCatching { osOrchestratorEngine.openSystemSettings() }.isSuccess
+                    finishVoiceCommandWithSpeech(command, if (opened) "Solicitare de deschidere transmisă către Android." else "Deschiderea a eșuat.")
                     return@launch
                 }
 
                 lower.contains("sunet") || lower.contains("volum") -> {
-                    runCatching { osOrchestratorEngine.openSystemSettings() }
-                    finishVoiceCommandWithSpeech(command, "Am deschis setările de sunet și sistem.")
+                    val opened = runCatching { osOrchestratorEngine.openSystemSettings() }.isSuccess
+                    finishVoiceCommandWithSpeech(command, if (opened) "Solicitare de deschidere transmisă către Android." else "Deschiderea a eșuat.")
                     return@launch
                 }
 
@@ -1547,16 +1564,16 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
                             finishVoiceCommandWithSpeech(command, "Am deschis rețeaua Swarm Mesh.")
                         }
                         target.contains("setări") || target.contains("setari") -> {
-                            runCatching { osOrchestratorEngine.openSystemSettings() }
-                            finishVoiceCommandWithSpeech(command, "Am deschis setările sistemului.")
+                            val opened = runCatching { osOrchestratorEngine.openSystemSettings() }.isSuccess
+                            finishVoiceCommandWithSpeech(command, if (opened) "Solicitare de deschidere transmisă către Android." else "Deschiderea a eșuat.")
                         }
                         target.contains("youtube") -> {
-                            runCatching { osOrchestratorEngine.openUrl("https://m.youtube.com") }
-                            finishVoiceCommandWithSpeech(command, "Deschid YouTube acum.")
+                            val opened = runCatching { osOrchestratorEngine.openUrl("https://m.youtube.com") }.isSuccess
+                            finishVoiceCommandWithSpeech(command, if (opened) "Solicitare de deschidere transmisă către Android." else "Deschiderea a eșuat.")
                         }
                         target.contains("google") || target.contains("browser") -> {
-                            runCatching { osOrchestratorEngine.openUrl("https://www.google.com") }
-                            finishVoiceCommandWithSpeech(command, "Am deschis Google în browser.")
+                            val opened = runCatching { osOrchestratorEngine.openUrl("https://www.google.com") }.isSuccess
+                            finishVoiceCommandWithSpeech(command, if (opened) "Solicitare de deschidere transmisă către Android." else "Deschiderea a eșuat.")
                         }
                         else -> {
                             val ok = osOrchestratorEngine.launchApp(target)
@@ -1715,48 +1732,11 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
     // ══════════════════════════════════════════════════════════════
 
     private fun runAutoGenesis() {
-        viewModelScope.launch {
-            val s = _state.value
-            val result = genesis.analyzeSession(currentMessages, s.memories, s.systemPrompt)
-
-            result.newMemories.forEach { repo.addMemory(it) }
-            result.updatedMemories.forEach { repo.addMemory(it) }
-
-            if (result.systemPromptRefinement.isNotBlank() && result.qualityScore > 0.7f) {
-                val evolved = genesis.evolveSystemPrompt(
-                    s.systemPrompt,
-                    result.learnedInsights,
-                    s.memories,
-                    s.evolutionCount
-                )
-                repo.saveSystemPrompt(evolved)
-                val newCount = repo.incrementEvolution()
-                _state.update {
-                    it.copy(
-                        genesisNotification = "✨ AriSoft a evoluat la v2.$newCount! A învățat ${result.newMemories.size} lucruri noi."
-                    )
-                }
-            }
-
-            if (currentMessages.isNotEmpty()) {
-                val session = ConversationSession(
-                    title = currentMessages.firstOrNull { it.role == MessageRole.USER }
-                        ?.content?.take(50) ?: "Sesiune",
-                    messages = currentMessages.toList(),
-                    engine = s.selectedEngine,
-                    summary = result.sessionSummary
-                )
-                repo.saveSession(session)
-            }
-        }
+        _state.update { it.copy(genesisNotification = "Auto-Genesis: învățarea automată necesită validare; memoria și promptul nu au fost modificate.") }
     }
 
     private fun triggerManualEvolution() {
-        viewModelScope.launch {
-            _state.update { it.copy(isLoading = true) }
-            runAutoGenesis()
-            _state.update { it.copy(isLoading = false) }
-        }
+        runAutoGenesis()
     }
 
     // ══════════════════════════════════════════════════════════════
