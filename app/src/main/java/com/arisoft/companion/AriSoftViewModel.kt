@@ -60,6 +60,7 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
     private val currentMessages = mutableListOf<Message>()
     private var mediaPlayer: MediaPlayer? = null
     private var voiceCommandJob: Job? = null
+    private var chatJob: Job? = null
 
     init {
         voiceEngine.wakePhrase = savedWakePhrase
@@ -788,6 +789,7 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun sendMessage(content: String, imageBase64: String?, imageMime: String) {
         if (content.isBlank() && imageBase64 == null) return
+        if (chatJob?.isActive == true) return
 
         voiceCommandJob?.cancel()
         stopMediaPlayerOnly()
@@ -813,12 +815,16 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
 
-        viewModelScope.launch {
-            val s = _state.value
+        val history = currentMessages.toList()
+        val requestState = _state.value
+        chatJob = viewModelScope.launch {
+          try {
+            val s = requestState
             val telemetry = formatDeviceTelemetry()
 
             // Verificam mai intai daca mesajul din Chat cere executia directa a unui instrument (Poza, Video, Cod, WhatsApp, YouTube, Ecran, Joc, OS)
             val directTool = if (imageBase64 == null) tryExecuteChatOperationalTool(content) else null
+            if (kotlinx.coroutines.currentCoroutineContext()[Job]?.isActive == false) return@launch
             if (directTool != null) {
                 val (directToolReply, previewB64) = directTool
                 val assistantMsg = Message(
@@ -845,11 +851,11 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
             val quantumDirective = quantumEngine.state.value.dynamicSystemDirective
             val enrichedSystemPrompt = buildString {
                 append(s.systemPrompt)
-                if (telemetry.isNotBlank()) {
+                if (s.selectedEngine == AiEngine.LOCAL_LLM && telemetry.isNotBlank()) {
                     append("\n\n[TELEMETRIE HARDWARE LIVE DISPOZITIV]\n")
                     append(telemetry)
                 }
-                if (quantumDirective.isNotBlank()) {
+                if (s.selectedEngine == AiEngine.LOCAL_LLM && quantumDirective.isNotBlank()) {
                     append("\n\n")
                     append(quantumDirective)
                 }
@@ -861,7 +867,7 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
                     offlineLlmEngine.generateOffline(
                         prompt = content,
                         systemPrompt = enrichedSystemPrompt,
-                        conversationHistory = currentMessages,
+                        conversationHistory = history,
                         memories = s.memories,
                         deviceTelemetry = telemetry,
                         webContext = webCtx
@@ -872,29 +878,22 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
                 AiEngine.CLAUDE -> anthropic.sendMessage(
-                    messages = currentMessages,
+                    messages = history,
                     systemPrompt = enrichedSystemPrompt,
                     memories = s.memories,
                     useThinking = s.useExtendedThinking,
                     useWebSearch = s.useWebSearch
                 )
                 AiEngine.MISTRAL -> mistral.sendMessage(
-                    messages = currentMessages,
+                    messages = history,
                     systemPrompt = enrichedSystemPrompt,
                     memories = s.memories,
                     useWebSearch = s.useWebSearch
                 )
             }
 
-            val cloudResolved = if (result.isFailure && HybridFreeAi.enabled &&
-                ((s.selectedEngine == AiEngine.CLAUDE && AnthropicApiService.isConfigured()) ||
-                 (s.selectedEngine == AiEngine.MISTRAL && MistralApiService.isConfigured()))) {
-                HybridFreeAi.send(currentMessages)
-            } else result
-            val resolved = if (cloudResolved.isFailure && s.selectedEngine != AiEngine.LOCAL_LLM && offlineLlmEngine.isLoaded.value) {
-                offlineLlmEngine.generateOffline(currentMessages.lastOrNull()?.content.orEmpty(), conversationHistory = currentMessages)
-            } else cloudResolved
-            resolved.fold(
+            kotlinx.coroutines.currentCoroutineContext().let { ctx -> if (ctx[Job]?.isActive == false) return@launch }
+            result.fold(
                 onSuccess = { reply ->
                     val cleaned = reply.replace(Regex("<thinking>[\\s\\S]*?</thinking>\\n?"), "").trim()
                     val thinking = Regex("<thinking>([\\s\\S]*?)</thinking>").find(reply)?.groupValues?.get(1) ?: ""
@@ -938,6 +937,11 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
             )
+          } catch (e: kotlinx.coroutines.CancellationException) {
+              throw e
+          } catch (e: Exception) {
+              _state.update { it.copy(isLoading = false, error = "Solicitare eșuată: ${e.message}") }
+          }
         }
     }
 
@@ -1782,20 +1786,24 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun newSession() {
-        if (currentMessages.isNotEmpty()) {
+        chatJob?.cancel()
+        voiceCommandJob?.cancel()
+        val savedMessages = currentMessages.toList()
+        val savedEngine = _state.value.selectedEngine
+        if (savedMessages.isNotEmpty()) {
             viewModelScope.launch {
                 val s = _state.value
                 val session = ConversationSession(
-                    title = currentMessages.firstOrNull { it.role == MessageRole.USER }
+                    title = savedMessages.firstOrNull { it.role == MessageRole.USER }
                         ?.content?.take(50) ?: "Sesiune",
-                    messages = currentMessages.toList(),
-                    engine = s.selectedEngine
+                    messages = savedMessages,
+                    engine = savedEngine
                 )
                 repo.saveSession(session)
             }
         }
         currentMessages.clear()
-        _state.update { it.copy(messages = emptyList(), activeTab = AriSoftTab.CHAT) }
+        _state.update { it.copy(messages = emptyList(), activeTab = AriSoftTab.CHAT, isLoading = false, streamingText = "") }
     }
 
     private fun deleteSession(id: String) {
@@ -1803,12 +1811,16 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun loadSession(session: ConversationSession) {
+        chatJob?.cancel()
+        voiceCommandJob?.cancel()
         currentMessages.clear()
         currentMessages.addAll(session.messages)
         _state.update {
             it.copy(
                 messages = currentMessages.toList(),
                 selectedEngine = session.engine,
+                isLoading = false,
+                streamingText = "",
                 activeTab = AriSoftTab.CHAT
             )
         }
