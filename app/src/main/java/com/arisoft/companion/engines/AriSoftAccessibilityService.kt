@@ -203,6 +203,21 @@ class AriSoftAccessibilityService : AccessibilityService() {
         }
     }
 
+    fun fillExactAgentField(expectedPackage: String, resourceId: String, value: String): String {
+        if (expectedPackage != packageName || !resourceId.startsWith("$expectedPackage:id/")) return "UI_FILL_FAILED: unsupported target"
+        if (getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked) return "UI_FILL_FAILED: locked"
+        val root = rootInActiveWindow ?: return "UI_FILL_FAILED: no active window"
+        if (root.packageName?.toString() != expectedPackage) return "UI_FILL_FAILED: package mismatch"
+        val node = root.findAccessibilityNodeInfosByViewId(resourceId).filter {
+            it.isVisibleToUser && it.isEnabled && it.isEditable && !it.isPassword && it.packageName?.toString() == expectedPackage
+        }.singleOrNull() ?: return "UI_FILL_FAILED: ambiguous or unavailable field"
+        if (!node.refresh() || !node.isEditable || node.isPassword || !node.isEnabled || !node.isVisibleToUser) return "UI_FILL_FAILED: stale field"
+        val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value) }
+        if (!node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return "UI_FILL_FAILED: action rejected"
+        return if (node.refresh() && node.text?.toString() == value) "UI_FILL_VERIFIED: exact text readback"
+        else "UI_FILL_ACCEPTED: readback not verified"
+    }
+
     fun clickExactAgentNode(expectedPackage: String, resourceId: String): Boolean {
         if (expectedPackage.isBlank() || !resourceId.startsWith("$expectedPackage:id/")) return false
         // Restrict generic autonomous clicks to AriSoft's own interface.
