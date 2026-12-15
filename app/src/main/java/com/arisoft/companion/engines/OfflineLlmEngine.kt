@@ -207,7 +207,11 @@ class OfflineLlmEngine(private val context: Context) {
 
     private val _isLoaded = MutableStateFlow(false)
     val isLoaded: StateFlow<Boolean> = _isLoaded.asStateFlow()
-    private val _currentModel = MutableStateFlow(AVAILABLE_MODELS.first().id)
+    private val modelPrefs = context.getSharedPreferences("arisoft_local_model", Context.MODE_PRIVATE)
+    private val _currentModel = MutableStateFlow(
+        modelPrefs.getString("selected_id", null)?.takeIf { id -> _catalog.value.any { it.id == id } }
+            ?: AVAILABLE_MODELS.first().id
+    )
     val currentModel: StateFlow<String> = _currentModel.asStateFlow()
     private val _loadProgress = MutableStateFlow("Model local neîncărcat")
     val loadProgress: StateFlow<String> = _loadProgress.asStateFlow()
@@ -222,6 +226,7 @@ class OfflineLlmEngine(private val context: Context) {
     fun selectModel(modelId: String) {
         if (closed || _catalog.value.none { it.id == modelId }) return
         _currentModel.value = modelId
+        modelPrefs.edit().putString("selected_id", modelId).apply()
         _isLoaded.value = loadedId == modelId
     }
     suspend fun initModel(modelId: String = _currentModel.value) = withContext(Dispatchers.IO) {
