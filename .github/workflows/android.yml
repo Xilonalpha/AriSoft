@@ -27,6 +27,11 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.3.1'
+      - name: Install Vulkan shader compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y glslc
+          glslc --version
       - name: Bootstrap native dependency
         env:
           LLAMA_COMMIT: ${{ inputs.llama_commit || 'd3c306d60007a714d820cb50c76086bc07aec055' }}
