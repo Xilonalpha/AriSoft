@@ -1519,13 +1519,7 @@ class OsOrchestratorEngine(private val context: Context) {
     }
 
     private fun dispatchAutonomousTap(acc: AriSoftAccessibilityService?, x: Float, y: Float, durationMs: Long = 105L) {
-        if (acc != null) {
-            acc.performTap(x, y, durationMs)
-        } else {
-            runCatching {
-                Runtime.getRuntime().exec(arrayOf("sh", "-c", "input tap ${x.toInt()} ${y.toInt()}"))
-            }
-        }
+        acc?.performTap(x, y, durationMs)
     }
 
     private fun dispatchAutonomousSwipe(
@@ -1536,15 +1530,7 @@ class OsOrchestratorEngine(private val context: Context) {
         y2: Float,
         durationMs: Long = 200L
     ) {
-        if (acc != null) {
-            acc.performSwipe(x1, y1, x2, y2, durationMs)
-        } else {
-            runCatching {
-                Runtime.getRuntime().exec(
-                    arrayOf("sh", "-c", "input swipe ${x1.toInt()} ${y1.toInt()} ${x2.toInt()} ${y2.toInt()} $durationMs")
-                )
-            }
-        }
+        acc?.performSwipe(x1, y1, x2, y2, durationMs)
     }
 
     // ── 7. Clipboard Manager ──────────────────────────────────────
@@ -1560,26 +1546,32 @@ class OsOrchestratorEngine(private val context: Context) {
 
     // ── 8. Executie comenzi shell Android (sandbox non-root) ──────
     suspend fun executeShellCommand(command: String): String = withContext(Dispatchers.IO) {
-        val forbidden = listOf("rm -rf", "mkfs", "dd if=", "reboot", "su ")
-        if (forbidden.any { command.contains(it, ignoreCase = true) }) {
-            return@withContext "Comandă blocată de filtrul de siguranță AriSoft."
+        val args = when (command.trim()) {
+            "id" -> listOf("/system/bin/id")
+            "uname -m" -> listOf("/system/bin/uname", "-m")
+            "getprop ro.build.version.release" -> listOf("/system/bin/getprop", "ro.build.version.release")
+            "getprop ro.product.model" -> listOf("/system/bin/getprop", "ro.product.model")
+            else -> return@withContext "Comandă refuzată: sunt permise doar diagnosticele explicite."
         }
-
+        var process: Process? = null
         try {
-            val process = Runtime.getRuntime().exec(arrayOf("sh", "-c", command))
-            val stdout = BufferedReader(InputStreamReader(process.inputStream)).readText()
-            val stderr = BufferedReader(InputStreamReader(process.errorStream)).readText()
-            process.waitFor()
-            buildString {
-                if (stdout.isNotBlank()) append(stdout.trim())
-                if (stderr.isNotBlank()) {
-                    if (isNotEmpty()) append("\n")
-                    append("[STDERR]: ${stderr.trim()}")
-                }
-                if (isEmpty()) append("(Comandă executată fără output, exit=${process.exitValue()})")
+            val p = ProcessBuilder(args).redirectErrorStream(true).start()
+            process = p
+            if (!p.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)) {
+                return@withContext "Timeout diagnostic shell."
             }
+            val output = p.inputStream.bufferedReader().use { reader ->
+                val chars = CharArray(4096)
+                val count = reader.read(chars)
+                if (count > 0) String(chars, 0, count) else ""
+            }
+            "Exit=${p.exitValue()}\n$output"
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
-            "Eroare execuție shell: ${e.message}"
+            "Eroare diagnostic shell: ${e.message}"
+        } finally {
+            process?.destroyForcibly()
         }
     }
 
