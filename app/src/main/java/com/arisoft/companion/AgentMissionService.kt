@@ -92,10 +92,13 @@ class AgentMissionService : Service() {
                 task = task.copy(status = TaskStatus.FAILED, finalResult = "Mission failed: ${e.message}")
                 checkpoint()
             } finally {
-                _active.value = false
-                offline.release()
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
+                try {
+                    offline.releaseAndAwait()
+                } finally {
+                    _active.value = false
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
             }
         }
         return START_NOT_STICKY
