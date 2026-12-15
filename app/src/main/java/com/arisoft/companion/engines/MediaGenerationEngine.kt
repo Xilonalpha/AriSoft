@@ -76,8 +76,8 @@ class MediaGenerationEngine(
         .connectTimeout(18, TimeUnit.SECONDS)
         .readTimeout(45, TimeUnit.SECONDS)
         .writeTimeout(20, TimeUnit.SECONDS)
-        .followRedirects(true)
-        .followSslRedirects(true)
+        .followRedirects(false)
+        .followSslRedirects(false)
         .build()
 
     private val mediaDir get() = File(cacheDir, "eva_media").also { it.mkdirs() }
@@ -112,7 +112,7 @@ class MediaGenerationEngine(
         val encoded = URLEncoder.encode(finalPrompt, "UTF-8")
         val imageUrl = "$POLLINATIONS_IMAGE_URL$encoded?width=$width&height=$height&seed=$seed&model=flux&nologo=true&enhance=true"
 
-        var usedEngine = "Pollinations Flux + Local Neural"
+        var usedEngine = "Pollinations Flux"
         var downloadedOk = false
 
         // Încercăm descărcarea imaginii AI fotorealiste din Pollinations Flux
@@ -128,7 +128,7 @@ class MediaGenerationEngine(
                     val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
                     if (decoded != null) {
                         FileOutputStream(file).use { out ->
-                            decoded.compress(Bitmap.CompressFormat.JPEG, 94, out)
+                            check(decoded.compress(Bitmap.CompressFormat.JPEG, 94, out)) { "Compresie JPEG eșuată" }
                         }
                         downloadedOk = true
                         usedEngine = if (preferLocalLlm) "AriSoft Local LLM Prompt + Flux 8K" else "Pollinations Flux"
@@ -1253,21 +1253,10 @@ class MediaGenerationEngine(
                     )
                 )
             )
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
-            val wavFile = synthesizeLocalMusicWav(genre, durationSeconds.coerceIn(5, 15))
-            Result.success(
-                GeneratedMedia(
-                    type = MediaType.AUDIO_MUSIC,
-                    prompt = prompt,
-                    localPath = wavFile.absolutePath,
-                    durationSeconds = durationSeconds.coerceIn(5, 15),
-                    mimeType = "audio/wav",
-                    metadata = mapOf(
-                        "genre" to genre.displayName,
-                        "engine" to "AriSoft Local Synth Fallback"
-                    )
-                )
-            )
+            Result.failure(e)
         }
     }
 
@@ -1411,6 +1400,8 @@ class MediaGenerationEngine(
                     )
                 )
             )
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (_: Exception) {
             Result.failure(IllegalStateException("Motor video real indisponibil"))
         }
@@ -1615,16 +1606,17 @@ class MediaGenerationEngine(
             .post(bodyJson.toRequestBody("application/json".toMediaType()))
             .build()
 
-        val createResp = client.newCall(createReq).execute()
-        val createRaw = createResp.body?.string() ?: ""
-        if (!createResp.isSuccessful) {
-            throw Exception("Replicate ${createResp.code}: $createRaw")
+        val createRaw = client.newCall(createReq).execute().use { response ->
+            check(response.isSuccessful) { "Replicate HTTP ${response.code}" }
+            response.body?.string().orEmpty()
         }
 
         val predObj = json.parseToJsonElement(createRaw).jsonObject
         val getUrl = predObj["urls"]?.jsonObject?.get("get")?.jsonPrimitive?.content
             ?: throw Exception("Nu există URL de polling")
 
+        val pollUri = android.net.Uri.parse(getUrl)
+        require(pollUri.scheme == "https" && pollUri.host == "api.replicate.com") { "URL polling nevalid" }
         repeat(60) { attempt ->
             delay(2000)
             val pollReq = Request.Builder()
@@ -1632,8 +1624,10 @@ class MediaGenerationEngine(
                 .addHeader("Authorization", "Token $REPLICATE_API_KEY")
                 .build()
 
-            val pollResp = client.newCall(pollReq).execute()
-            val pollRaw = pollResp.body?.string() ?: ""
+            val pollRaw = client.newCall(pollReq).execute().use { response ->
+                check(response.isSuccessful) { "Replicate HTTP ${response.code}" }
+                response.body?.string().orEmpty()
+            }
             val statusObj = json.parseToJsonElement(pollRaw).jsonObject
             val status = statusObj["status"]?.jsonPrimitive?.content ?: ""
 
