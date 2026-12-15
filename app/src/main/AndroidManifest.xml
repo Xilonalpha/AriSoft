@@ -12,6 +12,9 @@
 
     <!-- Audio (Voice & Quantum Context RMS Ambient Noise Sensor) -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
 
     <!-- Quantum Context Engine Sensors -->
     <uses-permission android:name="android.permission.BODY_SENSORS" />
