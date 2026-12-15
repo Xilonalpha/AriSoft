@@ -64,6 +64,9 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         voiceEngine.wakePhrase = savedWakePhrase
+        val cloudModels = app.getSharedPreferences("arisoft_cloud_models", android.content.Context.MODE_PRIVATE)
+        AnthropicApiService.selectedModelId = cloudModels.getString("claude", null)?.takeIf { it.isNotBlank() } ?: AiEngine.CLAUDE.modelId
+        MistralApiService.selectedModelId = cloudModels.getString("mistral", null)?.takeIf { it.isNotBlank() } ?: AiEngine.MISTRAL.modelId
         HybridFreeAi.initialize(app)
         loadPersistedState()
         observeMeshNetwork()
