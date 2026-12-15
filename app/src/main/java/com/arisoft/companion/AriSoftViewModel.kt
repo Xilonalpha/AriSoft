@@ -533,6 +533,7 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
      */
     private suspend fun tryExecuteChatOperationalTool(content: String): Pair<String, String?>? {
         val trimmed = content.trim()
+        com.arisoft.companion.engines.JarvisCommunication.localMusic(getApplication<android.app.Application>(), trimmed)?.let { return it to null }
         com.arisoft.companion.engines.JarvisDeviceCommands(getApplication<android.app.Application>()).execute(trimmed)?.let { return it to null }
         val lower = trimmed.lowercase()
         val isLocal = _state.value.selectedEngine == AiEngine.LOCAL_LLM
@@ -594,34 +595,8 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
         }
 
         // 3. MESAJE PE WHATSAPP ("scrie pe whatsapp lui Andrei: ...", "trimite mesaj pe whatsapp...")
-        if (lower.contains("whatsapp") || lower.contains("wapp")) {
-            val afterWa = trimmed
-                .replace(Regex("(?i)^.*?(whatsapp|wapp)\\s*(lui|către|catre|la|pentru)?\\s*"), "")
-                .trim()
-            val recipient: String
-            val messageBody: String
-            when {
-                afterWa.contains(":") -> {
-                    recipient = afterWa.substringBefore(":").trim()
-                    messageBody = afterWa.substringAfter(":").trim()
-                }
-                afterWa.contains(" că ") || afterWa.contains(" ca ") -> {
-                    val sep = if (afterWa.contains(" că ")) " că " else " ca "
-                    recipient = afterWa.substringBefore(sep).trim()
-                    messageBody = afterWa.substringAfter(sep).trim()
-                }
-                afterWa.contains(" mesajul ") -> {
-                    recipient = afterWa.substringBefore(" mesajul ").trim()
-                    messageBody = afterWa.substringAfter(" mesajul ").trim()
-                }
-                else -> {
-                    val words = afterWa.split(Regex("\\s+"))
-                    recipient = words.firstOrNull() ?: ""
-                    messageBody = words.drop(1).joinToString(" ").ifBlank { "Salut! Îți scriu prin asistentul meu AriSoft." }
-                }
-            }
-            val waResult = osOrchestratorEngine.sendWhatsAppMessage(recipient, messageBody)
-            return waResult to null
+        com.arisoft.companion.engines.JarvisCommunication.whatsapp(trimmed)?.let { message ->
+            return osOrchestratorEngine.sendWhatsAppMessage(message.recipient, message.body) to null
         }
 
         // 4. YOUTUBE & MUZICĂ PE YOUTUBE ("deschide youtube și pune...", "pune pe youtube...", "pune muzică...")
