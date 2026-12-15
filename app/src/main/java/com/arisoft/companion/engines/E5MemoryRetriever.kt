@@ -15,6 +15,10 @@ class E5MemoryRetriever(
     private val engine: SemanticMemoryEngine,
     private val tokenizer: E5Tokenizer
 ) {
+    private data class CachedVector(val text: String, val vector: FloatArray)
+    private val cache = mutableMapOf<String, CachedVector>()
+    private val mutex = kotlinx.coroutines.sync.Mutex()
+
     private fun vector(text: String): FloatArray {
         val ids = tokenizer.encode(text)
         require(ids.size in 2..512 && ids.first() == 0L && ids.last() == 2L) {
@@ -29,12 +33,22 @@ class E5MemoryRetriever(
     suspend fun rank(query: String, memories: List<MemoryEntry>): List<MemoryEntry> =
         withContext(Dispatchers.IO) {
             require(query.isNotBlank())
-            val q = vector("query: " + query)
-            val scored = memories.map { memory ->
-                coroutineContext.ensureActive()
-                val p = vector("passage: " + memory.key + ": " + memory.value)
-                memory to SemanticMemoryEngine.cosine(q, p)
+            mutex.lock()
+            try {
+                val activeIds = memories.map { it.id }.toSet()
+                cache.keys.retainAll(activeIds)
+                if (memories.isEmpty()) return@withContext emptyList()
+                val q = vector("query: " + query)
+                val scored = memories.map { memory ->
+                    coroutineContext.ensureActive()
+                    val text = "passage: " + memory.key + ": " + memory.value
+                    val p = cache[memory.id]?.takeIf { it.text == text }?.vector
+                        ?: vector(text).also { cache[memory.id] = CachedVector(text, it) }
+                    memory to SemanticMemoryEngine.cosine(q, p)
+                }
+                scored.sortedByDescending { it.second }.map { it.first }
+            } finally {
+                mutex.unlock()
             }
-            scored.sortedByDescending { it.second }.map { it.first }
         }
 }
