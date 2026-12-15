@@ -135,8 +135,8 @@ class AriSoftTtsEngine(
 
             override fun onDone(utteranceId: String?) {
                 val id = utteranceId ?: return
-                if (id == activeLastUtteranceId) {
-                    completeCurrentSpeech(activeUtteranceTag.ifEmpty { id })
+                scope.launch {
+                    if (id == activeLastUtteranceId) completeCurrentSpeech(activeUtteranceTag.ifEmpty { id })
                 }
             }
 
@@ -223,6 +223,7 @@ class AriSoftTtsEngine(
         val engine = tts ?: return false
 
         // 1. Notificăm IMEDIAT VoiceAssistantEngine că AriSoft vorbește, ca microfonul să fie oprit
+        streamingChars = cleaned.length
         val batchToken = UUID.randomUUID().toString().take(8)
         val batchPrefix = "${utteranceTag}_${batchToken}_"
         activeLastUtteranceId = ""
@@ -268,6 +269,31 @@ class AriSoftTtsEngine(
         scheduleWatchdog(cleaned.length, lastId, utteranceTag)
         return true
     }
+
+    /** Append a fragment to the current streaming batch; call on the main thread. */
+    fun appendStreamingSpeech(rawText: String, tag: String): Boolean {
+        val cleaned = sanitizeForSpeech(rawText)
+        if (cleaned.isBlank()) return true
+        val engine = tts ?: return false
+        if (!_isReady.value) return false
+        if (activeUtteranceTag != tag || activeBatchPrefix.isBlank()) return speak(cleaned, tag)
+        val chunks = splitIntoChunks(cleaned, 280)
+        val prefix = activeBatchPrefix
+        val ids = chunks.map { prefix + UUID.randomUUID().toString() }
+        activeLastUtteranceId = ids.last()
+        for ((index, chunk) in chunks.withIndex()) {
+            if (engine.speak(chunk, TextToSpeech.QUEUE_ADD, Bundle(), ids[index]) != TextToSpeech.SUCCESS) {
+                _statusLabel.value = "Eroare coadă TTS"
+                stop()
+                return false
+            }
+        }
+        scheduleWatchdog(streamingChars + cleaned.length, ids.last(), tag)
+        streamingChars += cleaned.length
+        return true
+    }
+
+    private var streamingChars = 0
 
     fun stop() {
         fallbackWatchdogJob?.cancel()
