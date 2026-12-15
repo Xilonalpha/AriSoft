@@ -29,7 +29,7 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
     val meshEngine = MeshNetworkEngine(app)
     val swarmMeshManager = SwarmMeshManager(app)
     val quantumEngine = QuantumContextEngine(app, mistral, anthropic)
-    val offlineLlmEngine = OfflineLlmEngine(app)
+    val offlineLlmEngine = OfflineLlmEngine.shared(app)
     val osOrchestratorEngine = OsOrchestratorEngine(app)
     val voiceEngine = VoiceAssistantEngine(
         context = app,
@@ -1885,6 +1885,6 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
         meshEngine.stopMeshNode()
         swarmMeshManager.stopSwarm()
         quantumEngine.stopEngine()
-        offlineLlmEngine.release()
+        // Shared runtime remains available to foreground missions after UI destruction.
     }
 }
