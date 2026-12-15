@@ -14,21 +14,21 @@ internal class BargeInController(
     private var capture: NeuralCaptureSession? = null
     private var interrupted = false
     private var failure: Exception? = null
-    private var completion: (() -> Unit)? = null
+    private val completions = mutableListOf<() -> Unit>()
 
     fun arm(): Boolean {
         check(Looper.myLooper() == Looper.getMainLooper())
         if (capture != null) return false
         interrupted = false
         failure = null
-        completion = null
+        completions.clear()
         val session = NeuralCaptureSession(
             context,
             onProbability = {},
             onFailure = { error -> main.post { failure = error } },
             onSpeechEvent = { event ->
                 if (event == SpeechActivityGate.Event.START) main.post {
-                    if (capture != null && completion == null && !interrupted) {
+                    if (capture != null && completions.isEmpty() && !interrupted) {
                         interrupted = true
                         capture?.close()
                     }
@@ -42,7 +42,7 @@ internal class BargeInController(
                     completion = null
                     val error = failure
                     when {
-                        done != null -> done()
+                        done.isNotEmpty() -> done.forEach { it() }
                         error != null -> onFailure(error)
                         interrupted -> onInterrupted()
                     }
@@ -62,7 +62,7 @@ internal class BargeInController(
             afterRelease()
             return
         }
-        completion = afterRelease
+        completions.add(afterRelease)
         session.close()
     }
 }
