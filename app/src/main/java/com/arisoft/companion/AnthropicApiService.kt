@@ -2,6 +2,7 @@ package com.arisoft.companion
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.*
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -32,6 +33,43 @@ class AnthropicApiService {
         .followRedirects(false)
         .followSslRedirects(false)
         .build()
+
+    data class ClaudeModel(val id: String, val displayName: String)
+
+    suspend fun fetchModels(): Result<List<ClaudeModel>> = withContext(Dispatchers.IO) {
+        try {
+            val key = API_KEY
+            require(key.isNotBlank()) { "Configurează cheia Anthropic" }
+            val models = linkedMapOf<String, ClaudeModel>()
+            val seen = mutableSetOf<String>()
+            var cursor: String? = null
+            do {
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                val url = "https://api.anthropic.com/v1/models?limit=100" +
+                    (cursor?.let { "&after_id=" + URLEncoder.encode(it, "UTF-8") } ?: "")
+                val request = Request.Builder().url(url)
+                    .addHeader("x-api-key", key)
+                    .addHeader("anthropic-version", PROTOCOL_HEADER).build()
+                val root = client.newCall(request).execute().use { response ->
+                    check(response.isSuccessful) { "Catalog Anthropic: HTTP ${response.code}" }
+                    json.parseToJsonElement(response.body?.string().orEmpty()).jsonObject
+                }
+                for (item in root["data"]!!.jsonArray) {
+                    val obj = item.jsonObject
+                    val id = obj["id"]!!.jsonPrimitive.content
+                    models[id] = ClaudeModel(id, obj["display_name"]?.jsonPrimitive?.contentOrNull ?: id)
+                }
+                cursor = if (root["has_more"]?.jsonPrimitive?.booleanOrNull == true)
+                    root["last_id"]?.jsonPrimitive?.contentOrNull
+                        ?.also { check(seen.add(it)) { "Catalog pagination loop" } }
+                        ?: error("Missing catalog cursor")
+                else null
+            } while (cursor != null)
+            check(API_KEY == key) { "Cheia API s-a schimbat" }
+            Result.success(models.values.toList())
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (e: Exception) { Result.failure(e) }
+    }
 
     suspend fun sendMessage(
         messages: List<Message>,
