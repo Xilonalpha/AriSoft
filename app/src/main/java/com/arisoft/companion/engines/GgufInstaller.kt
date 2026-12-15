@@ -96,6 +96,13 @@ internal class GgufInstaller(private val context: Context) {
         val expected = proof.readText().trim()
         if (!expected.matches(Regex("[0-9a-f]{64}")) || !hasGgufMagic(file) || digest(file) != expected) null else file.length()
     }
+    fun deleteInstalled(id: String) {
+        val name = modelSource(id).second
+        val dir = File(context.filesDir, "gguf")
+        dir.listFiles()?.filter { it.name == name || it.name == "$name.sha256" || it.name == "$name.sha256.tmp" || (it.name.startsWith("$name.") && it.name.endsWith(".part")) }?.forEach {
+            check(it.delete()) { "Nu s-a putut șterge ${it.name}" }
+        }
+    }
     private fun hasGgufMagic(file: File): Boolean = file.inputStream().use { input ->
         byteArrayOf(71, 71, 85, 70).all { input.read() == it.toInt() }
     }
