@@ -96,6 +96,7 @@ class MediaGenerationEngine(
         preferLocalLlm: Boolean = false
     ): Result<GeneratedMedia> = withContext(Dispatchers.IO) {
         if (preferLocalLlm) return@withContext Result.failure(IllegalStateException("Motor neuronal multimedia offline indisponibil"))
+        if (prompt.isBlank() || width <= 0 || height <= 0) return@withContext Result.failure(IllegalArgumentException("Prompt și dimensiuni valide necesare"))
         val cleanSubject = cleanVisualSubject(prompt)
         val finalPrompt = if (enhancePrompt && !preferLocalLlm && MistralApiService.isConfigured()) {
             enhanceImagePrompt(cleanSubject, style)
@@ -112,7 +113,9 @@ class MediaGenerationEngine(
         val encoded = URLEncoder.encode(finalPrompt, "UTF-8")
         val imageUrl = "$POLLINATIONS_IMAGE_URL$encoded?width=$width&height=$height&seed=$seed&model=flux&nologo=true&enhance=true"
 
-        var usedEngine = "Pollinations Flux"
+        var actualWidth = 0
+        var actualHeight = 0
+        val usedEngine = "Pollinations Flux"
         var downloadedOk = false
 
         // Încercăm descărcarea imaginii AI fotorealiste din Pollinations Flux
@@ -123,15 +126,17 @@ class MediaGenerationEngine(
                 .header("Accept", "image/avif,image/webp,image/apng,image/jpeg,image/*,*/*;q=0.8")
                 .build()
             client.newCall(req).execute().use { response ->
-                val bytes = response.body?.bytes()
-                if (response.isSuccessful && bytes != null && bytes.size > 2048) {
-                    val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                if (response.isSuccessful && response.body?.contentType()?.type == "image") {
+                    val decoded = BitmapFactory.decodeStream(response.body!!.byteStream())
                     if (decoded != null) {
-                        FileOutputStream(file).use { out ->
-                            check(decoded.compress(Bitmap.CompressFormat.JPEG, 94, out)) { "Compresie JPEG eșuată" }
-                        }
-                        downloadedOk = true
-                        usedEngine = if (preferLocalLlm) "AriSoft Local LLM Prompt + Flux 8K" else "Pollinations Flux"
+                        try {
+                            actualWidth = decoded.width
+                            actualHeight = decoded.height
+                            FileOutputStream(file).use { out ->
+                                check(decoded.compress(Bitmap.CompressFormat.JPEG, 94, out))
+                            }
+                            downloadedOk = true
+                        } finally { decoded.recycle() }
                     }
                 }
             }
@@ -155,8 +160,10 @@ class MediaGenerationEngine(
                 metadata = mapOf(
                     "style" to style.displayName,
                     "enhanced_prompt" to finalPrompt,
-                    "width" to width.toString(),
-                    "height" to height.toString(),
+                    "width" to actualWidth.toString(),
+                    "height" to actualHeight.toString(),
+                    "requested_width" to width.toString(),
+                    "requested_height" to height.toString(),
                     "seed" to seed.toString(),
                     "engine" to usedEngine,
                     "base64_preview" to base64Preview
@@ -1004,14 +1011,21 @@ class MediaGenerationEngine(
     private fun encodeFileThumbnailBase64(file: File, maxDim: Int = 512): String {
         return try {
             if (!file.exists()) return ""
-            val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
-            val bmp = BitmapFactory.decodeFile(file.absolutePath, opts) ?: return ""
-            val scaled = if (bmp.width > maxDim || bmp.height > maxDim) {
-                Bitmap.createScaledBitmap(bmp, maxDim, maxDim, true)
-            } else bmp
-            val bos = ByteArrayOutputStream()
-            scaled.compress(Bitmap.CompressFormat.JPEG, 82, bos)
-            Base64.encodeToString(bos.toByteArray(), Base64.NO_WRAP)
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0 || maxDim <= 0) return ""
+            var sample = 1
+            while (maxOf(bounds.outWidth, bounds.outHeight) / sample > maxDim * 2) sample *= 2
+            val bmp = BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample }) ?: return ""
+            try {
+                val ratio = minOf(1f, maxDim.toFloat() / maxOf(bmp.width, bmp.height))
+                val scaled = if (ratio < 1f) Bitmap.createScaledBitmap(bmp, (bmp.width * ratio).toInt().coerceAtLeast(1), (bmp.height * ratio).toInt().coerceAtLeast(1), true) else bmp
+                try {
+                    val bos = ByteArrayOutputStream()
+                    check(scaled.compress(Bitmap.CompressFormat.JPEG, 82, bos))
+                    Base64.encodeToString(bos.toByteArray(), Base64.NO_WRAP)
+                } finally { if (scaled !== bmp) scaled.recycle() }
+            } finally { bmp.recycle() }
         } catch (_: Exception) {
             ""
         }
@@ -1044,20 +1058,22 @@ class MediaGenerationEngine(
             .post(bodyJson.toRequestBody("application/json".toMediaType()))
             .build()
 
-        val response = client.newCall(req).execute()
-        if (!response.isSuccessful) {
-            return@withContext Result.failure(Exception("Stability AI ${response.code}"))
+        val raw = client.newCall(req).execute().use { response ->
+            if (!response.isSuccessful) return@withContext Result.failure(Exception("Stability AI ${response.code}"))
+            response.body?.string().orEmpty()
         }
-
-        val raw = response.body?.string() ?: ""
         val root = json.parseToJsonElement(raw).jsonObject
         val b64 = root["artifacts"]?.jsonArray?.firstOrNull()
             ?.jsonObject?.get("base64")?.jsonPrimitive?.content
             ?: return@withContext Result.failure(Exception("Lipsă imagine Base64"))
 
         val bytes = Base64.decode(b64, Base64.DEFAULT)
+        val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@withContext Result.failure(IllegalStateException("Imagine Stability invalidă"))
+        val actualWidth = decoded.width
+        val actualHeight = decoded.height
         val file = File(mediaDir, "stability_${System.currentTimeMillis()}.png")
-        FileOutputStream(file).use { it.write(bytes) }
+        try { FileOutputStream(file).use { check(decoded.compress(Bitmap.CompressFormat.PNG, 100, it)) } }
+        finally { decoded.recycle() }
 
         Result.success(
             GeneratedMedia(
@@ -1067,6 +1083,8 @@ class MediaGenerationEngine(
                 mimeType = "image/png",
                 metadata = mapOf(
                     "engine" to "Stability AI SDXL 1.0",
+                    "width" to actualWidth.toString(),
+                    "height" to actualHeight.toString(),
                     "base64_preview" to encodeFileThumbnailBase64(file, 512)
                 )
             )
