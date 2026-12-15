@@ -263,36 +263,40 @@ class OsOrchestratorEngine(private val context: Context) {
 
     private fun extractPhoneNumber(input: String): String? {
         if (!input.trim().matches(Regex("[+0-9 ()-]+"))) return null
-        val digits = input.filter { it.isDigit() }
-        if (digits.length !in 9..15) return null
-        return when {
-            digits.startsWith("07") && digits.length == 10 -> "4$digits" // Romania +407...
-            digits.startsWith("407") -> digits
-            input.trim().startsWith("+") -> digits
+        val raw = android.telephony.PhoneNumberUtils.normalizeNumber(input)
+        val region = runCatching { context.getSystemService(android.telephony.TelephonyManager::class.java)?.simCountryIso }.getOrNull().orEmpty()
+        val international = when {
+            raw.startsWith("+") -> raw
+            raw.startsWith("00") -> "+" + raw.drop(2)
+            region.isNotBlank() -> android.telephony.PhoneNumberUtils.formatNumberToE164(raw, region.uppercase(java.util.Locale.ROOT))
             else -> null
         }
+        return international?.takeIf { it.matches(Regex("[+][1-9][0-9]{6,14}")) }?.drop(1)
     }
 
     private fun lookupContactPhoneByName(name: String): String? {
         if (name.isBlank()) return null
+        if (context.checkSelfPermission(android.Manifest.permission.READ_CONTACTS) != android.content.pm.PackageManager.PERMISSION_GRANTED) return null
         return try {
-            val uri = ContactsContract.CommonDataKinds.Phone.CONTENT_URI
-            val projection = arrayOf(
-                ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
-                ContactsContract.CommonDataKinds.Phone.NUMBER
-            )
-            val selection = "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} = ?"
-            val args = arrayOf(name)
-            context.contentResolver.query(uri, projection, selection, args, null)?.use { cursor ->
-                val numbers = mutableSetOf<String>()
+            val rows = mutableListOf<Pair<String, String?>>()
+            context.contentResolver.query(
+                ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                arrayOf(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME, ContactsContract.CommonDataKinds.Phone.NUMBER, ContactsContract.CommonDataKinds.Phone.NORMALIZED_NUMBER),
+                null, null, null
+            )?.use { cursor ->
                 while (cursor.moveToNext()) {
-                    cursor.getString(1)?.let { extractPhoneNumber(it) }?.let { numbers.add(it) }
+                    val label = cursor.getString(0) ?: continue
+                    val number = cursor.getString(2)?.let { extractPhoneNumber(it) }
+                        ?: cursor.getString(1)?.let { extractPhoneNumber(it) }
+                    rows.add(label to number)
                 }
-                numbers.singleOrNull()
             }
-        } catch (_: Exception) {
-            null
-        }
+            val exact = rows.filter { it.first.equals(name, ignoreCase = true) }
+            val candidates = if (exact.isNotEmpty()) exact else rows.filter {
+                it.first.split(Regex("\\s+")).any { token -> token.equals(name, ignoreCase = true) }
+            }
+            if (candidates.any { it.second == null }) null else candidates.mapNotNull { it.second }.distinct().singleOrNull()
+        } catch (_: Exception) { null }
     }
 
     // ── 4. YOUTUBE MUSIC & VIDEO DIRECT PLAYBACK ──────────────────
