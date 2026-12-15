@@ -59,7 +59,7 @@ class AutonomousAgentEngine(
         codeEngine: CodeCompilerEngine? = null,
         mediaEngine: MediaGenerationEngine? = null,
         osEngine: OsOrchestratorEngine? = null,
-        onStepUpdate: (AgentStep) -> Unit,
+        onStepUpdate: suspend (AgentStep) -> Unit,
         onMemoryCreated: (MemoryEntry) -> Unit,
         onCodeUpdated: (String, CodeLanguage, CodeExecutionResult?) -> Unit = { _, _, _ -> },
         onMediaCreated: (GeneratedMedia) -> Unit = {}
