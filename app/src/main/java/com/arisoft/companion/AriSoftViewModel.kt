@@ -1530,6 +1530,8 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
         voiceCommandJob?.cancel()
         stopMediaPlayerOnly()
         ttsEngine.stop()
+        val spokenLocale = voiceEngine.speechLanguageTag ?: voiceEngine.detectedLanguage.value ?: java.util.Locale.getDefault().toLanguageTag()
+        ttsEngine.selectSpeechLanguage(spokenLocale)
         voiceEngine.markProcessing()
 
         val lower = command.lowercase()
@@ -1665,8 +1667,8 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
             val voiceSystemPrompt = buildString {
                 append(s.systemPrompt)
                 append("\n\n[MOD VOCAL HANDS-FREE TIP SIRI ACTIV]: Utilizatorul ți-a vorbit fără să atingă telefonul. ")
-                append("Răspunde direct, natural, prietenos și concis în limba română (maxim 2-4 propoziții clare pentru a fi rostite vocal rapid), ")
-                append("fără blocuri lungi de markdown.")
+                append("Respond naturally and concisely in the language of the user’s latest utterance, unless explicitly asked otherwise (2–4 short sentences). ")
+                append("Avoid long Markdown blocks. ")
             }
 
             val result = when (s.selectedEngine) {
