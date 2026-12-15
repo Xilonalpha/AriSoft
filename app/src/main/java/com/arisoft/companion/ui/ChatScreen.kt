@@ -55,7 +55,7 @@ fun ChatScreen(state: AriSoftUiState, onIntent: (AriSoftIntent) -> Unit) {
     val context = LocalContext.current
     val keyboard = LocalSoftwareKeyboardController.current
 
-    LaunchedEffect(state.messages.size, state.isLoading) {
+    LaunchedEffect(state.messages.size, state.isLoading, state.streamingText) {
         if (state.messages.isNotEmpty()) {
             listState.animateScrollToItem(state.messages.size - 1)
         }
@@ -107,7 +107,10 @@ fun ChatScreen(state: AriSoftUiState, onIntent: (AriSoftIntent) -> Unit) {
                         )
                     }
                     if (state.isLoading) {
-                        item { TypingIndicator(engine = state.selectedEngine) }
+                        item {
+                            if (state.streamingText.isBlank()) TypingIndicator(engine = state.selectedEngine)
+                            else Text(state.streamingText, modifier = Modifier.fillMaxWidth().padding(12.dp))
+                        }
                     }
                 }
             }
