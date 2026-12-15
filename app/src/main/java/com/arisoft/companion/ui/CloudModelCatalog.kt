@@ -10,14 +10,16 @@ import kotlinx.coroutines.launch
 
 @Composable
 fun CloudModelCatalog(claudeKey: String, mistralKey: String) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val prefs = remember(context) { context.getSharedPreferences("arisoft_cloud_models", android.content.Context.MODE_PRIVATE) }
     val claude = remember { AnthropicApiService() }
     val mistral = remember { MistralApiService() }
     CatalogSelector("Claude", claudeKey, AnthropicApiService.selectedModelId,
         fetch = { claude.fetchModels().map { list -> list.map { it.id to it.displayName } } },
-        select = { AnthropicApiService.selectedModelId = it })
+        select = { prefs.edit().putString("claude", it).apply(); AnthropicApiService.selectedModelId = it })
     CatalogSelector("Mistral", mistralKey, MistralApiService.selectedModelId,
         fetch = { mistral.fetchModels().map { list -> list.filter { it.supportsChat == true }.map { it.id to it.displayName } } },
-        select = { MistralApiService.selectedModelId = it })
+        select = { prefs.edit().putString("mistral", it).apply(); MistralApiService.selectedModelId = it })
 }
 
 @Composable
