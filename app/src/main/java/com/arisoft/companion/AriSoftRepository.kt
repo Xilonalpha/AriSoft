@@ -166,7 +166,7 @@ class AriSoftRepository(private val context: Context) {
         context.evaDataStore.edit { prefs ->
             val current = prefs[KEY_MEMORIES]?.let { json.decodeFromString<List<MemoryEntry>>(decodeProtected(it)) } ?: defaultMemories()
             val filtered = current.filterNot { it.key.equals(entry.key, ignoreCase = true) }
-            val updated = (listOf(entry) + filtered).take(100)
+            val updated = listOf(entry) + filtered
             prefs[KEY_MEMORIES] = encryptKeys(json.encodeToString(updated))
         }
     }
