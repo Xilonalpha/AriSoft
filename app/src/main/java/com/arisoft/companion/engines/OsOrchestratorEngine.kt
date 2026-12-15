@@ -1632,6 +1632,16 @@ class OsOrchestratorEngine(private val context: Context) {
     }
 
     // ── 9. Actiuni rapide de sistem ───────────────────────────────
+    suspend fun clickAgentNode(expectedPackage: String, resourceId: String): String = withContext(Dispatchers.Main) {
+        val service = AriSoftAccessibilityService.instance ?: return@withContext "UI_CLICK_FAILED: accessibility unavailable"
+        val before = service.refreshScreenSnapshot()
+        if (before.activePackage != expectedPackage) return@withContext "UI_CLICK_FAILED: active package mismatch"
+        if (!service.clickExactAgentNode(expectedPackage, resourceId)) return@withContext "UI_CLICK_FAILED: target unavailable, ambiguous or outside supported scope"
+        kotlinx.coroutines.delay(350)
+        val after = service.refreshScreenSnapshot()
+        "UI_CLICK_ACCEPTED: activePackage=${after.activePackage}; visible tree changed=${before.elements != after.elements}; objective not verified"
+    }
+
     suspend fun executeDeviceCommand(command: String): String = withContext(Dispatchers.Main) {
         JarvisDeviceCommands(context).execute(command) ?: "DEVICE_COMMAND_UNSUPPORTED"
     }
