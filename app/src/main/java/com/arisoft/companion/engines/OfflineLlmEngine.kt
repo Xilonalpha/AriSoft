@@ -128,10 +128,58 @@ class OfflineLlmEngine(private val context: Context) {
 
     }
 
+    private val customDir = File(context.filesDir, "gguf-imports")
+    private val _catalog = MutableStateFlow(AVAILABLE_MODELS + readImportedModels())
+    val catalog: StateFlow<List<LocalModelInfo>> = _catalog.asStateFlow()
+
+    private fun readImportedModels(): List<LocalModelInfo> =
+        customDir.listFiles()?.filter { it.isFile && it.name.matches(Regex("[0-9a-f]{64}\\.gguf")) }?.map {
+            LocalModelInfo("custom:" + it.nameWithoutExtension, File(customDir, it.nameWithoutExtension + ".name").takeIf { f -> f.isFile }?.readText() ?: it.name, "Local", "GGUF importat")
+        } ?: emptyList()
+
+    suspend fun importModel(uri: android.net.Uri): String = withContext(Dispatchers.IO) {
+        lock.withLock {
+            check(!closed)
+            check(customDir.isDirectory || customDir.mkdirs())
+            val temp = File.createTempFile("import-", ".part", customDir)
+            try {
+                val md = java.security.MessageDigest.getInstance("SHA-256")
+                val input = checkNotNull(context.contentResolver.openInputStream(uri))
+                input.use { stream ->
+                    temp.outputStream().use { output ->
+                        val buffer = ByteArray(65536)
+                        while (true) {
+                            currentCoroutineContext().ensureActive()
+                            val n = stream.read(buffer)
+                            if (n < 0) break
+                            output.write(buffer, 0, n)
+                            md.update(buffer, 0, n)
+                        }
+                    }
+                }
+                val metadata = checkNotNull(LlamaEngine.readMetadata(temp.absolutePath)) { "GGUF invalid sau incompatibil" }
+                val architectures = LlamaEngine.supportedArchitectures()
+                require(architectures.isEmpty() || metadata.architecture in architectures) { "Arhitectură GGUF incompatibilă" }
+                val hash = md.digest().joinToString("") { "%02x".format(it) }
+                val dest = File(customDir, "$hash.gguf")
+                check(temp.renameTo(dest)) { "Import eșuat" }
+                File(customDir, "$hash.name").writeText(metadata.name.ifBlank { metadata.architecture })
+                _catalog.value = AVAILABLE_MODELS + readImportedModels()
+                "custom:$hash"
+            } finally { temp.delete() }
+        }
+    }
+
+    private fun customFile(id: String): File {
+        val hash = id.removePrefix("custom:")
+        require(hash.matches(Regex("[0-9a-f]{64}")))
+        return File(customDir, "$hash.gguf")
+    }
+
     suspend fun installedModelSizes(): Map<String, Long> = withContext(Dispatchers.IO) {
         val installer = GgufInstaller(context)
-        AVAILABLE_MODELS.mapNotNull { model ->
-            val size = try { installer.installedSize(model.id) } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
+        _catalog.value.mapNotNull { model ->
+            val size = try { if (model.id.startsWith("custom:")) customFile(model.id).takeIf { it.isFile }?.length() else installer.installedSize(model.id) } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
             size?.let { model.id to it }
         }.toMap()
     }
@@ -151,7 +199,7 @@ class OfflineLlmEngine(private val context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile private var closed = false
     fun selectModel(modelId: String) {
-        if (closed || AVAILABLE_MODELS.none { it.id == modelId }) return
+        if (closed || _catalog.value.none { it.id == modelId }) return
         _currentModel.value = modelId
         _isLoaded.value = loadedId == modelId
     }
@@ -172,7 +220,7 @@ class OfflineLlmEngine(private val context: Context) {
         }
         _isLoaded.value = false
         val previous = engine; engine = null; loadedId = null; previous?.free()
-        val file = GgufInstaller(context).obtain(id, download) { _loadProgress.value = it }
+        val file = if (id.startsWith("custom:")) customFile(id).also { check(it.isFile) { "Model importat absent" } } else GgufInstaller(context).obtain(id, download) { _loadProgress.value = it }
         _loadProgress.value = "Încărcare GGUF în memorie"
         val metadata = LlamaEngine.readMetadata(file.absolutePath)
         val memory = android.app.ActivityManager.MemoryInfo()
