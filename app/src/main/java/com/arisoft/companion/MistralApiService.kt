@@ -72,7 +72,8 @@ class MistralApiService {
             return@withContext HybridFreeAi.send(messages)
         }
         if (messages.none { it.role == MessageRole.USER && (it.content.isNotBlank() || it.imageBase64 != null) }) return@withContext Result.failure(IllegalArgumentException("Mesaj utilizator absent"))
-        if (messages.any { it.imageBase64 != null }) return@withContext Result.failure(IllegalArgumentException("Ruta Mistral configurată acceptă doar text"))
+        val modelId = selectedModelId
+        val key = API_KEY
         val lastUserPrompt = messages.lastOrNull { it.role == MessageRole.USER }?.content ?: ""
         val webContext = if (useWebSearch && lastUserPrompt.isNotBlank()) {
             anthropicFallback.fetchWebSearchContext(lastUserPrompt)
@@ -100,14 +101,28 @@ class MistralApiService {
                     if (m.role != MessageRole.SYSTEM) {
                         addJsonObject {
                             put("role", if (m.role == MessageRole.USER) "user" else "assistant")
-                            put("content", m.content)
+                            if (m.role == MessageRole.USER && m.imageBase64 != null) {
+                                require(m.imageMimeType in setOf("image/jpeg", "image/png", "image/webp", "image/gif")) { "Format imagine nesuportat" }
+                                putJsonArray("content") {
+                                    addJsonObject {
+                                        put("type", "text")
+                                        put("text", m.content.ifBlank { "Analizează imaginea." })
+                                    }
+                                    addJsonObject {
+                                        put("type", "image_url")
+                                        put("image_url", "data:${m.imageMimeType};base64,${m.imageBase64}")
+                                    }
+                                }
+                            } else {
+                                put("content", m.content)
+                            }
                         }
                     }
                 }
             }
 
             val bodyJson = buildJsonObject {
-                put("model", selectedModelId)
+                put("model", modelId)
                 put("messages", msgArray)
                 put("temperature", 0.7)
                 put("max_tokens", 2048)
@@ -115,7 +130,7 @@ class MistralApiService {
 
             val req = Request.Builder()
                 .url(MISTRAL_URL)
-                .addHeader("Authorization", "Bearer $API_KEY")
+                .addHeader("Authorization", "Bearer $key")
                 .addHeader("Content-Type", "application/json")
                 .post(bodyJson.toRequestBody("application/json".toMediaType()))
                 .build()
@@ -127,10 +142,17 @@ class MistralApiService {
 
             val root = json.parseToJsonElement(raw).jsonObject
             val reply = root["choices"]?.jsonArray?.firstOrNull()
-                ?.jsonObject?.get("message")?.jsonObject?.get("content")?.jsonPrimitive?.contentOrNull
-                ?: return@withContext Result.failure(IllegalStateException("Răspuns gol de la Mistral"))
+                ?.jsonObject?.get("message")?.jsonObject?.get("content")
+            val replyText = when (reply) {
+                is JsonPrimitive -> reply.contentOrNull.orEmpty()
+                is JsonArray -> reply.mapNotNull { item ->
+                    (item as? JsonObject)?.takeIf { it["type"]?.jsonPrimitive?.contentOrNull == "text" }
+                        ?.get("text")?.jsonPrimitive?.contentOrNull
+                }.joinToString("\n")
+                else -> ""
+            }
 
-            if (reply.isBlank()) Result.failure(IllegalStateException("Răspuns gol")) else Result.success(reply)
+            if (replyText.isBlank()) Result.failure(IllegalStateException("Răspuns gol")) else Result.success(replyText)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
