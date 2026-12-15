@@ -38,6 +38,8 @@ jobs:
         run: bash tools/bootstrap-local.sh "$LLAMA_COMMIT"
       - name: Bootstrap verified Silero VAD
         run: bash tools/bootstrap-vad.sh
+      - name: Run Android JVM unit tests
+        run: gradle :app:testDebugUnitTest --stacktrace
       - run: gradle :app:assembleDebug --stacktrace
       - name: Verify packaged Silero VAD
         run: |
