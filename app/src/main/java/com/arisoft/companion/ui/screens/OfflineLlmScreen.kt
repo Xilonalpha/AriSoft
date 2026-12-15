@@ -11,6 +11,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -33,13 +34,28 @@ fun OfflineLlmScreen(
     engine: OfflineLlmEngine,
     onIntent: (AriSoftIntent) -> Unit
 ) {
+    val catalog by engine.catalog.collectAsState()
+    val importScope = rememberCoroutineScope()
+    var importStatus by remember { mutableStateOf("") }
+    val picker = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) importScope.launch {
+            importStatus = "Import GGUF…"
+            try {
+                val id = engine.importModel(uri)
+                onIntent(AriSoftIntent.SelectOfflineModel(id))
+                importStatus = "Model importat"
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { importStatus = e.message ?: "Import eșuat" }
+            catch (e: LinkageError) { importStatus = "Runtime nativ indisponibil" }
+        }
+    }
     val isLoaded by engine.isLoaded.collectAsState()
     val progress by engine.loadProgress.collectAsState()
     val currentModel by engine.currentModel.collectAsState()
     val tps by engine.tokensPerSecond.collectAsState()
 
     var installedSizes by remember { mutableStateOf<Map<String, Long>?>(null) }
-    LaunchedEffect(engine, isLoaded) { installedSizes = engine.installedModelSizes() }
+    LaunchedEffect(engine, isLoaded, catalog) { installedSizes = engine.installedModelSizes() }
     var prompt by remember { mutableStateOf("") }
     val isLocalActiveInChat = state.selectedEngine == AiEngine.LOCAL_LLM
 
@@ -138,7 +154,9 @@ fun OfflineLlmScreen(
 
         // ── Model Selector ─────────────────────────────────────────
         Text("Selectează arhitectura modelului local:", color = AriSoftTextSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-        OfflineLlmEngine.AVAILABLE_MODELS.forEach { m ->
+        OutlinedButton(onClick = { picker.launch(arrayOf("*/*")) }) { Text("Importă GGUF din telefon") }
+        if (importStatus.isNotBlank()) Text(importStatus)
+        catalog.forEach { m ->
             val selected = m.id == currentModel
             Row(
                 modifier = Modifier
