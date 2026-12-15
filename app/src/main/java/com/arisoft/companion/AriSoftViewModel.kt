@@ -276,6 +276,10 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
 
     fun onIntent(intent: AriSoftIntent) {
         when (intent) {
+            AriSoftIntent.StopGeneration -> {
+                chatJob?.cancel()
+                _state.update { it.copy(isLoading = false, streamingText = "") }
+            }
             is AriSoftIntent.SendMessage -> sendMessage(intent.content, intent.imageBase64, intent.imageMime)
             is AriSoftIntent.SetInput -> {
                 quantumEngine.recordTypingEvent(intent.text, _state.value.inputText)
