@@ -437,6 +437,7 @@ object AriSoftTemporalContext {
 }
 
 sealed class AriSoftIntent {
+    data object StopGeneration : AriSoftIntent()
     data class SendMessage(
         val content: String,
         val imageBase64: String? = null,
