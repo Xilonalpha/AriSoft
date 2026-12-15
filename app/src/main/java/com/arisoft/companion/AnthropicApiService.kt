@@ -77,7 +77,8 @@ class AnthropicApiService {
         systemPrompt: String,
         memories: List<MemoryEntry> = emptyList(),
         useThinking: Boolean = false,
-        useWebSearch: Boolean = false
+        useWebSearch: Boolean = false,
+        onDelta: ((String) -> Unit)? = null
     ): Result<String> = withContext(Dispatchers.IO) {
         if (!isConfigured()) {
             return@withContext HybridFreeAi.send(messages)
@@ -135,6 +136,7 @@ class AnthropicApiService {
             }
 
             val bodyJson = buildJsonObject {
+                if (onDelta != null) put("stream", true)
                 put("model", selectedModelId)
                 put("max_tokens", if (useThinking) 4096 else 2048)
                 put("system", fullSystem)
@@ -152,6 +154,29 @@ class AnthropicApiService {
                 .post(bodyJson.toRequestBody("application/json".toMediaType()))
                 .build()
 
+            if (onDelta != null) {
+                val output = StringBuilder()
+                var finished = false
+                client.newCall(request).execute().use { response ->
+                    check(response.isSuccessful) { "HTTP ${response.code}" }
+                    val source = checkNotNull(response.body).source()
+                    while (true) {
+                        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                        val line = source.readUtf8Line() ?: break
+                        if (!line.startsWith("data:")) continue
+                        val data = line.substringAfter("data:").trim()
+                        if (data == "[DONE]") { finished = true; break }
+                        val event = json.parseToJsonElement(data).jsonObject
+                        if (event["error"] != null || event["type"]?.jsonPrimitive?.contentOrNull == "error") error("Eroare streaming furnizor")
+                        if (event["type"]?.jsonPrimitive?.contentOrNull == "message_stop") { finished = true; break }
+                        val delta = event["delta"] as? JsonObject
+                        val text = if (delta?.get("type")?.jsonPrimitive?.contentOrNull == "text_delta") delta["text"]?.jsonPrimitive?.contentOrNull else null
+                        if (!text.isNullOrEmpty()) { output.append(text); onDelta(output.toString()) }
+                    }
+                }
+                check(finished && output.isNotBlank()) { "Flux incomplet sau gol" }
+                return@withContext Result.success(output.toString())
+            }
             val raw = client.newCall(request).execute().use { r ->
                 if (!r.isSuccessful) return@withContext Result.failure(Exception("HTTP ${r.code}"))
                 r.body?.string().orEmpty()
