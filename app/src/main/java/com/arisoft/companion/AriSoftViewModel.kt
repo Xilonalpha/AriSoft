@@ -32,7 +32,8 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
     val voiceEngine = VoiceAssistantEngine(
         context = app,
         onWakeWordDetected = { handleHandsFreeWakeWord() },
-        onCommandRecognized = { cmd -> executeHandsFreeVoiceCommand(cmd) }
+        onCommandRecognized = { cmd -> executeHandsFreeVoiceCommand(cmd) },
+        onBargeIn = { interruptForVoiceCommand() }
     )
     val ttsEngine = AriSoftTtsEngine(
         context = app,
@@ -1452,6 +1453,15 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
             voiceEngine.onAriSoftSpeakingFinished()
             _state.update { it.copy(error = "Nu s-a putut reda fișierul audio: ${e.message}") }
         }
+    }
+
+    private fun interruptForVoiceCommand() {
+        if (!voiceEngine.isEnabled || !ttsEngine.isSpeaking.value) return
+        chatJob?.cancel()
+        voiceCommandJob?.cancel()
+        ttsEngine.stop()
+        _state.update { it.copy(isLoading = false, streamingText = "") }
+        voiceEngine.triggerImmediateCommandListening()
     }
 
     private fun stopAudioPlayback() {
