@@ -11,7 +11,8 @@ internal class NeuralCaptureSession(
     private val onFailure: (Exception) -> Unit,
     private val onSpeechEvent: (SpeechActivityGate.Event) -> Unit = {},
     private val requireEchoCancellation: Boolean = false,
-    private val onClosed: () -> Unit = {}
+    private val onClosed: () -> Unit = {},
+    private val onSpeechPreRoll: ((ShortArray) -> Unit)? = null
 ) : AutoCloseable {
     private val app = context.applicationContext
     private val running = AtomicBoolean(false)
@@ -39,17 +40,22 @@ internal class NeuralCaptureSession(
                                 }
                                 val assembler = PcmFrameAssembler()
                                 val gate = SpeechActivityGate()
+                                val preRoll = onSpeechPreRoll?.let { PcmPreRollBuffer() }
                                 val buffer = ShortArray(1024)
                                 while (running.get()) {
                                     val count = capture.readFrame(buffer)
                                     if (count == 0) Thread.sleep(5)
                                     else assembler.accept(buffer, count) { frame ->
                                         if (running.get()) {
+                                            preRoll?.append(frame)
                                             val p = detector.probability(frame)
                                             if (running.get()) {
                                                 onProbability(p)
                                                 val event = gate.accept(p)
                                                 if (running.get() && event != SpeechActivityGate.Event.NONE) {
+                                                    if (event == SpeechActivityGate.Event.START) {
+                                                        preRoll?.let { onSpeechPreRoll?.invoke(it.snapshot()) }
+                                                    }
                                                     onSpeechEvent(event)
                                                 }
                                             }
