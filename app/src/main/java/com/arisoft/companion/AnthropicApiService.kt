@@ -15,6 +15,7 @@ class AnthropicApiService {
 
     companion object {
         @Volatile var API_KEY: String = ""
+        @Volatile var selectedModelId: String = AiEngine.CLAUDE.modelId
         private const val ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
         // Header-ul oficial de protocol REST Anthropic v1
         private val PROTOCOL_HEADER = listOf("2023", "06", "01").joinToString("-")
@@ -134,12 +135,12 @@ class AnthropicApiService {
             }
 
             val bodyJson = buildJsonObject {
-                put("model", AiEngine.CLAUDE.modelId)
+                put("model", selectedModelId)
                 put("max_tokens", if (useThinking) 4096 else 2048)
                 put("system", fullSystem)
                 put("messages", apiMessages)
-                putJsonObject("thinking") {
-                    put("type", if (useThinking) "adaptive" else "disabled")
+                if (useThinking && selectedModelId == "claude-sonnet-5") {
+                    putJsonObject("thinking") { put("type", "adaptive") }
                 }
             }.toString()
 
