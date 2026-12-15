@@ -6,7 +6,6 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import java.text.SimpleDateFormat
 import java.util.*
-import kotlin.random.Random
 
 // ══════════════════════════════════════════════════════════════════════════════
 // FAZA 5 — ORCHESTRATORUL SUPREM SWARM MESH (INTEGRARE FAZE 1 -> 4 + BLE)
@@ -96,6 +95,8 @@ class SwarmMeshManager(private val context: Context) {
         heartbeatJob?.cancel()
         tcpTransport.stopServer()
         _isRunning.value = false
+        _currentPlan.value = null
+        _lastInferenceMetrics.value = null
         _pipelineStatus.value = "Roi oprit."
         appendLog("Roiul AriSoft a fost oprit.")
     }
@@ -155,38 +156,18 @@ class SwarmMeshManager(private val context: Context) {
             }
 
             PacketType.TENSOR_FORWARD -> {
-                appendLog("⚡ [Worker] Procesez straturile ${header.layerFrom}..${header.layerTo} pentru sesiunea ${header.sessionId}")
-                val inputTensor = TensorSerializer.bytesToFloatArray(payload)
-                val outputTensor = stageExecutor.executeAssignedLayers(
-                    inputActivation = inputTensor,
-                    startLayer = header.layerFrom,
-                    endLayer = header.layerTo
-                )
-
-                val peerIp = discoveryService.discoveredPeers.value[header.senderNodeId]?.ipAddress ?: return
-                val peerPort = discoveryService.discoveredPeers.value[header.senderNodeId]?.port ?: 8988
-
-                val replyHeader = SwarmPacketHeader(
-                    packetId = header.packetId,
-                    type = PacketType.TENSOR_RESULT,
-                    senderNodeId = profiler.localNodeId,
-                    targetNodeId = header.senderNodeId,
-                    sessionId = header.sessionId,
-                    layerFrom = header.layerFrom,
-                    layerTo = header.layerTo,
-                    tensorShape = header.tensorShape
-                )
-
+                appendLog("Tensor refuzat: runtime și ponderi reale indisponibile.")
+                val peer = discoveryService.discoveredPeers.value[header.senderNodeId] ?: return
                 tcpTransport.sendPacket(
-                    targetIp = peerIp,
-                    targetPort = peerPort,
-                    header = replyHeader,
-                    rawPayload = TensorSerializer.floatArrayToBytes(outputTensor)
+                    targetIp = peer.ipAddress,
+                    targetPort = peer.port,
+                    header = header.copy(type = PacketType.PIPELINE_ABORT, senderNodeId = profiler.localNodeId, targetNodeId = header.senderNodeId),
+                    rawPayload = "Runtime indisponibil".encodeToByteArray()
                 )
             }
 
             PacketType.TENSOR_RESULT -> {
-                pipelineCoordinator.onRemoteStageResultReceived(header.packetId, payload)
+                appendLog("Rezultat tensor ignorat: inferența distribuită nu este disponibilă.")
             }
 
             PacketType.PIPELINE_ABORT -> {
