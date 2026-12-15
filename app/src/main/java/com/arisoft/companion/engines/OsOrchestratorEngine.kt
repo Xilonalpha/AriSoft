@@ -1632,6 +1632,10 @@ class OsOrchestratorEngine(private val context: Context) {
     }
 
     // ── 9. Actiuni rapide de sistem ───────────────────────────────
+    suspend fun executeDeviceCommand(command: String): String = withContext(Dispatchers.Main) {
+        JarvisDeviceCommands(context).execute(command) ?: "DEVICE_COMMAND_UNSUPPORTED"
+    }
+
     fun openUrl(url: String) {
         val finalUrl = if (url.startsWith("http")) url else "https://$url"
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(finalUrl)).apply {
