@@ -118,6 +118,49 @@ class AriSoftTtsEngine(
             }
         }
 
+        engine.setSpeechRate(_speechRate.value)
+        engine.setPitch(_pitch.value)
+
+        engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(utteranceId: String?) {
+                val id = utteranceId ?: return
+                val currentPrefix = activeBatchPrefix
+                if (currentPrefix.isNotEmpty() && id.startsWith(currentPrefix)) {
+                    if (!_isSpeaking.value) {
+                        _isSpeaking.value = true
+                    }
+                }
+            }
+
+            override fun onDone(utteranceId: String?) {
+                val id = utteranceId ?: return
+                scope.launch {
+                    if (id == activeLastUtteranceId) completeCurrentSpeech(activeUtteranceTag.ifEmpty { id })
+                }
+            }
+
+            override fun onStop(utteranceId: String?, interrupted: Boolean) {
+                // Dacă redarea a fost întreruptă de un nou apel speak(QUEUE_FLUSH), NU declanșăm
+                // onSpeechFinished pentru vechiul mesaj ca să nu pornim microfonul peste noua voce!
+                val id = utteranceId ?: return
+                if (!interrupted && id == activeLastUtteranceId) {
+                    completeCurrentSpeech(activeUtteranceTag.ifEmpty { id })
+                }
+            }
+
+            @Deprecated("Deprecated in Java")
+            override fun onError(utteranceId: String?) {
+                val id = utteranceId ?: return
+                if (activeBatchPrefix.isNotEmpty() && id.startsWith(activeBatchPrefix)) {
+                    scope.launch { if (id.startsWith(activeBatchPrefix) && activeBatchPrefix.isNotEmpty()) { _statusLabel.value = "Eroare TTS"; stop() } }
+                }
+            }
+
+            override fun onError(utteranceId: String?, errorCode: Int) {
+                onError(utteranceId)
+            }
+        })
+
         _isReady.value = true
         _statusLabel.value = "Activ • Voce Unic-Sincronizată ($chosenLocaleLabel)"
 
