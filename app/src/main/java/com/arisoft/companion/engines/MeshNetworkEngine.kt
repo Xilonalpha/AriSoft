@@ -25,8 +25,8 @@ import javax.crypto.spec.SecretKeySpec
 // Tehnologii:
 //   - Bluetooth Low Energy (BLE) Advertising + Scanning
 //   - GATT Server/Client pentru transfer pachete de date si text
-//   - Criptare End-to-End AES-256-GCM pentru toate mesajele P2P
-//   - Partajare context AI si inferenta distribuita intre noduri AriSoft
+//   - Criptare la nivelul legăturii BLE cu asociere autentificată (nu E2E)
+//   - Transfer experimental de mesaje între noduri AriSoft
 // ══════════════════════════════════════════════════════════════════
 
 @SuppressLint("MissingPermission")
@@ -58,13 +58,8 @@ class MeshNetworkEngine(
     val meshLog: StateFlow<List<String>> = _meshLog.asStateFlow()
 
     private var gattServer: BluetoothGattServer? = null
-    private val connectedDevices = mutableMapOf<String, BluetoothDevice>()
+    private val connectedDevices = java.util.concurrent.ConcurrentHashMap<String, BluetoothDevice>()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-
-    private val sharedSecretKey: SecretKey by lazy {
-        val keyBytes = "EVA1_SWARM_MESH_AES256_KEY_2026!".toByteArray(StandardCharsets.UTF_8)
-        SecretKeySpec(keyBytes, "AES")
-    }
 
     // ── Porneste nodul Mesh complet (Scan + Advertise + GATT Server) ──
     fun startMeshNode() {
@@ -76,7 +71,7 @@ class MeshNetworkEngine(
         startGattServer()
         startAdvertising()
         startScanning()
-        log("Nod Mesh '$nodeName' pornit cu succes (UUID: ${EVA_SERVICE_UUID.toString().take(8)})")
+        log("Pornire Mesh solicitată; starea BLE este raportată prin callbackuri.")
     }
 
     fun stopMeshNode() {
@@ -84,6 +79,8 @@ class MeshNetworkEngine(
         stopAdvertising()
         gattServer?.close()
         gattServer = null
+        connectedDevices.clear()
+        _peers.value = emptyList()
         log("Nod Mesh oprit.")
     }
 
@@ -105,7 +102,7 @@ class MeshNetworkEngine(
                 name = name,
                 address = addr,
                 rssi = result.rssi,
-                isConnected = true,
+                isConnected = false,
                 lastSeen = System.currentTimeMillis()
             )
 
@@ -124,7 +121,7 @@ class MeshNetworkEngine(
     fun startScanning() {
         val scanner = bluetoothAdapter?.bluetoothLeScanner
         if (scanner == null) {
-            log("Scanner BLE indisponibil — adăugăm nod P2P local de test.")
+            log("Scanner BLE indisponibil.")
             seedDemoPeerIfEmpty()
             return
         }
@@ -173,7 +170,6 @@ class MeshNetworkEngine(
         if (_isAdvertising.value) return
 
         try {
-            bluetoothAdapter.name = nodeName
             val settings = AdvertiseSettings.Builder()
                 .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
                 .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_HIGH)
@@ -181,7 +177,7 @@ class MeshNetworkEngine(
                 .build()
 
             val data = AdvertiseData.Builder()
-                .setIncludeDeviceName(true)
+                .setIncludeDeviceName(false)
                 .addServiceUuid(ParcelUuid(EVA_SERVICE_UUID))
                 .build()
 
@@ -203,10 +199,12 @@ class MeshNetworkEngine(
         try {
             val callback = object : BluetoothGattServerCallback() {
                 override fun onConnectionStateChange(device: BluetoothDevice, status: Int, newState: Int) {
-                    if (newState == BluetoothProfile.STATE_CONNECTED) {
+                    if (status == BluetoothGatt.GATT_SUCCESS && newState == BluetoothProfile.STATE_CONNECTED) {
                         connectedDevices[device.address] = device
+                        _peers.update { list -> list.map { if (it.address == device.address) it.copy(isConnected = true) else it } }
                         log("Nod conectat: ${device.name ?: device.address}")
                     } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                        _peers.update { list -> list.map { if (it.address == device.address) it.copy(isConnected = false) else it } }
                         log("Nod deconectat: ${device.address}")
                     }
                 }
@@ -220,8 +218,9 @@ class MeshNetworkEngine(
                     offset: Int,
                     value: ByteArray?
                 ) {
-                    if (characteristic.uuid == EVA_CHAR_MSG_UUID && value != null) {
-                        val decrypted = decryptPayload(value)
+                    val accepted = characteristic.uuid == EVA_CHAR_MSG_UUID && value != null && !preparedWrite && offset == 0 && device.bondState == BluetoothDevice.BOND_BONDED
+                    if (accepted && value != null) {
+                        val decrypted = String(value, StandardCharsets.UTF_8)
                         val senderName = device.name ?: device.address
                         val msg = MeshMessage(
                             senderId = device.address,
@@ -233,7 +232,7 @@ class MeshNetworkEngine(
                         log("Mesaj criptat primit de la $senderName")
                     }
                     if (responseNeeded) {
-                        gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, 0, null)
+                        gattServer?.sendResponse(device, requestId, if (accepted) BluetoothGatt.GATT_SUCCESS else BluetoothGatt.GATT_FAILURE, 0, null)
                     }
                 }
             }
@@ -242,11 +241,8 @@ class MeshNetworkEngine(
             val service = BluetoothGattService(EVA_SERVICE_UUID, BluetoothGattService.SERVICE_TYPE_PRIMARY)
             val msgChar = BluetoothGattCharacteristic(
                 EVA_CHAR_MSG_UUID,
-                BluetoothGattCharacteristic.PROPERTY_WRITE or
-                        BluetoothGattCharacteristic.PROPERTY_READ or
-                        BluetoothGattCharacteristic.PROPERTY_NOTIFY,
-                BluetoothGattCharacteristic.PERMISSION_WRITE or
-                        BluetoothGattCharacteristic.PERMISSION_READ
+                BluetoothGattCharacteristic.PROPERTY_WRITE,
+                BluetoothGattCharacteristic.PERMISSION_WRITE_ENCRYPTED_MITM
             )
             service.addCharacteristic(msgChar)
             gattServer?.addService(service)
@@ -257,17 +253,20 @@ class MeshNetworkEngine(
 
     // ── 4. TRIMITE MESAJ P2P CRIPTAT ──────────────────────────────
     fun broadcastMessage(plainText: String) {
-        val encrypted = encryptPayload(plainText)
+        if (plainText.isBlank()) return
+        val encrypted = plainText.toByteArray(StandardCharsets.UTF_8)
+        val targets = connectedDevices.values.filter { it.bondState == BluetoothDevice.BOND_BONDED }
+        if (targets.isEmpty()) { log("Mesaj nelivrat: asociază dispozitivele prin Bluetooth securizat."); return }
         val ownMsg = MeshMessage(
             senderId = "SELF",
-            senderName = "$nodeName (Eu)",
+            senderName = "$nodeName (Eu — în așteptare)",
             payload = plainText,
-            isEncrypted = true
+            isEncrypted = false
         )
         _messages.update { it + ownMsg }
 
         scope.launch {
-            connectedDevices.values.forEach { device ->
+            targets.forEach { device ->
                 sendToDevice(device, encrypted)
             }
             if (connectedDevices.isEmpty()) log("Mesaj nelivrat: niciun dispozitiv conectat.")
@@ -278,16 +277,17 @@ class MeshNetworkEngine(
         try {
             device.connectGatt(context, false, object : BluetoothGattCallback() {
                 override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
-                    if (newState == BluetoothProfile.STATE_CONNECTED) {
-                        gatt.discoverServices()
-                    }
+                    if (status == BluetoothGatt.GATT_SUCCESS && newState == BluetoothProfile.STATE_CONNECTED) {
+                        if (!gatt.discoverServices()) gatt.close()
+                    } else { gatt.close() }
                 }
 
                 override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
-                    val service = gatt.getService(EVA_SERVICE_UUID) ?: return
-                    val char = service.getCharacteristic(EVA_CHAR_MSG_UUID) ?: return
+                    if (status != BluetoothGatt.GATT_SUCCESS) { gatt.close(); return }
+                    val service = gatt.getService(EVA_SERVICE_UUID) ?: run { gatt.close(); return }
+                    val char = service.getCharacteristic(EVA_CHAR_MSG_UUID) ?: run { gatt.close(); return }
                     char.value = encryptedBytes
-                    gatt.writeCharacteristic(char)
+                    if (!gatt.writeCharacteristic(char)) { log("Scriere BLE refuzată"); gatt.close() }
                 }
 
                 override fun onCharacteristicWrite(
@@ -295,38 +295,13 @@ class MeshNetworkEngine(
                     characteristic: BluetoothGattCharacteristic,
                     status: Int
                 ) {
+                    log(if (status == BluetoothGatt.GATT_SUCCESS) "Scriere GATT confirmată" else "Scriere GATT eșuată: $status")
                     gatt.disconnect()
                     gatt.close()
                 }
             })
         } catch (e: Exception) {
             log("Eroare trimitere spre ${device.address}: ${e.message}")
-        }
-    }
-
-    // ── 5. CRIPTARE AES-256-GCM ───────────────────────────────────
-    fun encryptPayload(plainText: String): ByteArray {
-        return try {
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            val iv = ByteArray(12).also { SecureRandom().nextBytes(it) }
-            cipher.init(Cipher.ENCRYPT_MODE, sharedSecretKey, GCMParameterSpec(128, iv))
-            val cipherText = cipher.doFinal(plainText.toByteArray(StandardCharsets.UTF_8))
-            iv + cipherText
-        } catch (e: Exception) {
-            plainText.toByteArray(StandardCharsets.UTF_8)
-        }
-    }
-
-    fun decryptPayload(data: ByteArray): String {
-        return try {
-            if (data.size <= 12) return String(data, StandardCharsets.UTF_8)
-            val iv = data.sliceArray(0 until 12)
-            val cipherText = data.sliceArray(12 until data.size)
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, sharedSecretKey, GCMParameterSpec(128, iv))
-            String(cipher.doFinal(cipherText), StandardCharsets.UTF_8)
-        } catch (e: Exception) {
-            String(data, StandardCharsets.UTF_8)
         }
     }
 
