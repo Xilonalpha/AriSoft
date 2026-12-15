@@ -78,7 +78,7 @@ fun SettingsScreen(state: AriSoftUiState, onIntent: (AriSoftIntent) -> Unit) {
                 }
             }
 
-            ApiKeyField("Anthropic API Key (Claude Sonnet 4)", anthropicKey, showKeys) { anthropicKey = it }
+            ApiKeyField("Anthropic API Key (Claude)", anthropicKey, showKeys) { anthropicKey = it }
             ApiKeyField("Mistral API Key (Mistral Large)", mistralKey, showKeys) { mistralKey = it }
             ApiKeyField("JDoodle Client ID (Compilator 20+ limbaje)", jdoodleId, showKeys) { jdoodleId = it }
             ApiKeyField("JDoodle Client Secret", jdoodleSecret, showKeys) { jdoodleSecret = it }
@@ -194,6 +194,8 @@ fun SettingsScreen(state: AriSoftUiState, onIntent: (AriSoftIntent) -> Unit) {
                 }
             }
         }
+
+        CloudModelCatalog(state.apiKeys.anthropicKey, state.apiKeys.mistralKey)
 
         // ── 3. Advanced Capabilities ───────────────────────────────
         SettingsCard(title = "⚡ Capabilități Avansate") {
