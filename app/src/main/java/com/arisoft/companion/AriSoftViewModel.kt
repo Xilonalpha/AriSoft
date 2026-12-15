@@ -278,6 +278,7 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
         when (intent) {
             AriSoftIntent.StopGeneration -> {
                 chatJob?.cancel()
+                ttsEngine.stop()
                 _state.update { it.copy(isLoading = false, streamingText = "") }
             }
             is AriSoftIntent.SendMessage -> sendMessage(intent.content, intent.imageBase64, intent.imageMime)
@@ -881,14 +882,27 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
             }
 
             val requestJob = kotlinx.coroutines.currentCoroutineContext()[Job]
+            val speechBuffer = com.arisoft.companion.engines.StreamingSpeechBuffer()
+            val speechTag = "chat_stream_" + java.util.UUID.randomUUID().toString()
+            val speechSnapshots = kotlinx.coroutines.channels.Channel<String>(kotlinx.coroutines.channels.Channel.CONFLATED)
+            var streamedSpeech = false
+            val speechJob = launch {
+                for (snapshot in speechSnapshots) {
+                    if (!s.autoSpeakReplies || !_state.value.autoSpeakReplies || !ttsEngine.isReady.value) continue
+                    for (sentence in speechBuffer.accept(snapshot)) {
+                        if (ttsEngine.appendStreamingSpeech(sentence, speechTag)) streamedSpeech = true
+                    }
+                }
+            }
             val publishDelta: (String) -> Unit = { partial ->
+                if (requestJob?.isActive == true) speechSnapshots.trySend(partial)
                 _state.update { current ->
                     if (requestJob?.isActive == true && current.isLoading)
                         current.copy(streamingText = partial)
                     else current
                 }
             }
-            val result = when (s.selectedEngine) {
+            val result = try { when (s.selectedEngine) {
                 AiEngine.LOCAL_LLM -> {
                     val webCtx = ""
                     offlineLlmEngine.generateOffline(
@@ -921,6 +935,8 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
                 )
             }
 
+            } finally { speechSnapshots.close() }
+            speechJob.join()
             kotlinx.coroutines.currentCoroutineContext().let { ctx -> if (ctx[Job]?.isActive == false) return@launch }
             result.fold(
                 onSuccess = { reply ->
@@ -945,12 +961,17 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
 
                     // Redare vocală automată prin Android TextToSpeech (dacă este activată)
                     if (_state.value.autoSpeakReplies) {
-                        speakText(cleaned, "chat_auto_tts")
+                        if (streamedSpeech) {
+                            for (sentence in speechBuffer.accept(reply, finished = true)) {
+                                ttsEngine.appendStreamingSpeech(sentence, speechTag)
+                            }
+                        } else speakText(cleaned, "chat_auto_tts")
                     }
 
 
                 },
                 onFailure = { err ->
+                    if (streamedSpeech) ttsEngine.stop()
                     _state.update {
                         it.copy(
                             isLoading = false,
