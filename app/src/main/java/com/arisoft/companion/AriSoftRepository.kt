@@ -37,13 +37,19 @@ class AriSoftRepository(private val context: Context) {
 
     val memoriesFlow: Flow<List<MemoryEntry>> = context.evaDataStore.data.map { prefs ->
         val raw = prefs[KEY_MEMORIES] ?: return@map defaultMemories()
-        runCatching { json.decodeFromString<List<MemoryEntry>>(raw) }.getOrDefault(defaultMemories())
-    }
+        val decoded = decodeProtected(raw)
+        val value = json.decodeFromString<List<MemoryEntry>>(decoded)
+        migrateProtected(KEY_MEMORIES, raw, decoded)
+        value
+    }.flowOn(kotlinx.coroutines.Dispatchers.IO)
 
     val historyFlow: Flow<List<ConversationSession>> = context.evaDataStore.data.map { prefs ->
         val raw = prefs[KEY_SESSIONS] ?: return@map emptyList()
-        runCatching { json.decodeFromString<List<ConversationSession>>(raw) }.getOrDefault(emptyList())
-    }
+        val decoded = decodeProtected(raw)
+        val value = json.decodeFromString<List<ConversationSession>>(decoded)
+        migrateProtected(KEY_SESSIONS, raw, decoded)
+        value
+    }.flowOn(kotlinx.coroutines.Dispatchers.IO)
 
     val systemPromptFlow: Flow<String> = context.evaDataStore.data.map { prefs ->
         prefs[KEY_SYSTEM_PROMPT] ?: AriSoftUiState.DEFAULT_ARISOFT_SYSTEM_PROMPT
@@ -116,12 +122,27 @@ class AriSoftRepository(private val context: Context) {
 
     val codeProjectsFlow: Flow<List<CodeProject>> = context.evaDataStore.data.map { prefs ->
         val raw = prefs[KEY_CODE_PROJECTS] ?: return@map defaultCodeProjects()
-        runCatching { json.decodeFromString<List<CodeProject>>(raw) }.getOrDefault(defaultCodeProjects())
-    }
+        val decoded = decodeProtected(raw)
+        val value = json.decodeFromString<List<CodeProject>>(decoded)
+        migrateProtected(KEY_CODE_PROJECTS, raw, decoded)
+        value
+    }.flowOn(kotlinx.coroutines.Dispatchers.IO)
 
     val generatedMediaFlow: Flow<List<GeneratedMedia>> = context.evaDataStore.data.map { prefs ->
         val raw = prefs[KEY_GENERATED_MEDIA] ?: return@map emptyList()
-        runCatching { json.decodeFromString<List<GeneratedMedia>>(raw) }.getOrDefault(emptyList())
+        val decoded = decodeProtected(raw)
+        val value = json.decodeFromString<List<GeneratedMedia>>(decoded)
+        migrateProtected(KEY_GENERATED_MEDIA, raw, decoded)
+        value
+    }.flowOn(kotlinx.coroutines.Dispatchers.IO)
+
+    private fun decodeProtected(raw: String): String =
+        if (raw.startsWith("gcm1:")) decryptKeys(raw) else raw
+
+    private suspend fun migrateProtected(key: Preferences.Key<String>, raw: String, decoded: String) {
+        if (!raw.startsWith("gcm1:")) context.evaDataStore.edit { current ->
+            if (current[key] == raw) current[key] = encryptKeys(decoded)
+        }
     }
 
     private fun defaultApiKeys(): StoredApiKeys = StoredApiKeys()
@@ -143,41 +164,33 @@ class AriSoftRepository(private val context: Context) {
 
     suspend fun addMemory(entry: MemoryEntry) {
         context.evaDataStore.edit { prefs ->
-            val current = runCatching {
-                json.decodeFromString<List<MemoryEntry>>(prefs[KEY_MEMORIES] ?: "")
-            }.getOrDefault(defaultMemories())
+            val current = prefs[KEY_MEMORIES]?.let { json.decodeFromString<List<MemoryEntry>>(decodeProtected(it)) } ?: defaultMemories()
             val filtered = current.filterNot { it.key.equals(entry.key, ignoreCase = true) }
             val updated = (listOf(entry) + filtered).take(100)
-            prefs[KEY_MEMORIES] = json.encodeToString(updated)
+            prefs[KEY_MEMORIES] = encryptKeys(json.encodeToString(updated))
         }
     }
 
     suspend fun deleteMemory(id: String) {
         context.evaDataStore.edit { prefs ->
-            val current = runCatching {
-                json.decodeFromString<List<MemoryEntry>>(prefs[KEY_MEMORIES] ?: "")
-            }.getOrDefault(defaultMemories())
-            prefs[KEY_MEMORIES] = json.encodeToString(current.filterNot { it.id == id })
+            val current = prefs[KEY_MEMORIES]?.let { json.decodeFromString<List<MemoryEntry>>(decodeProtected(it)) } ?: defaultMemories()
+            prefs[KEY_MEMORIES] = encryptKeys(json.encodeToString(current.filterNot { it.id == id }))
         }
     }
 
     suspend fun saveSession(session: ConversationSession) {
         context.evaDataStore.edit { prefs ->
-            val current = runCatching {
-                json.decodeFromString<List<ConversationSession>>(prefs[KEY_SESSIONS] ?: "")
-            }.getOrDefault(emptyList())
+            val current = prefs[KEY_SESSIONS]?.let { json.decodeFromString<List<ConversationSession>>(decodeProtected(it)) } ?: emptyList()
             val filtered = current.filterNot { it.id == session.id }
             val updated = (listOf(session) + filtered).take(50)
-            prefs[KEY_SESSIONS] = json.encodeToString(updated)
+            prefs[KEY_SESSIONS] = encryptKeys(json.encodeToString(updated))
         }
     }
 
     suspend fun deleteSession(id: String) {
         context.evaDataStore.edit { prefs ->
-            val current = runCatching {
-                json.decodeFromString<List<ConversationSession>>(prefs[KEY_SESSIONS] ?: "")
-            }.getOrDefault(emptyList())
-            prefs[KEY_SESSIONS] = json.encodeToString(current.filterNot { it.id == id })
+            val current = prefs[KEY_SESSIONS]?.let { json.decodeFromString<List<ConversationSession>>(decodeProtected(it)) } ?: emptyList()
+            prefs[KEY_SESSIONS] = encryptKeys(json.encodeToString(current.filterNot { it.id == id }))
         }
     }
 
@@ -218,13 +231,13 @@ class AriSoftRepository(private val context: Context) {
 
     suspend fun saveCodeProjects(projects: List<CodeProject>) {
         context.evaDataStore.edit { prefs ->
-            prefs[KEY_CODE_PROJECTS] = json.encodeToString(projects.take(30))
+            prefs[KEY_CODE_PROJECTS] = encryptKeys(json.encodeToString(projects.take(30)))
         }
     }
 
     suspend fun saveGeneratedMedia(mediaList: List<GeneratedMedia>) {
         context.evaDataStore.edit { prefs ->
-            prefs[KEY_GENERATED_MEDIA] = json.encodeToString(mediaList.take(40))
+            prefs[KEY_GENERATED_MEDIA] = encryptKeys(json.encodeToString(mediaList.take(40)))
         }
     }
 }
