@@ -39,6 +39,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.arisoft.companion.AiEngine
+import com.arisoft.companion.configuredModelId
 import com.arisoft.companion.AriSoftIntent
 import com.arisoft.companion.AriSoftTab
 import com.arisoft.companion.AriSoftUiState
