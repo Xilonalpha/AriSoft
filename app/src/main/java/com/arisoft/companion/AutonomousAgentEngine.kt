@@ -62,13 +62,19 @@ class AutonomousAgentEngine(
         onStepUpdate: suspend (AgentStep) -> Unit,
         onMemoryCreated: (MemoryEntry) -> Unit,
         onCodeUpdated: (String, CodeLanguage, CodeExecutionResult?) -> Unit = { _, _, _ -> },
-        onMediaCreated: (GeneratedMedia) -> Unit = {}
+        onMediaCreated: (GeneratedMedia) -> Unit = {},
+        previousSteps: List<AgentStep> = emptyList()
     ): AgentTask = withContext(Dispatchers.IO) {
         cancelled = false
-        val steps = mutableListOf<AgentStep>()
+        val steps = previousSteps.toMutableList()
         val scratchpad = StringBuilder()
         val attempted = mutableSetOf<Pair<String, String>>()
-        var missionPlan = "No plan yet"
+        var missionPlan = previousSteps.lastOrNull { it.action == "PLAN" }?.actionInput?.take(2400) ?: "No plan yet"
+        previousSteps.forEach { step ->
+            if (step.action !in setOf("ERROR", "VERIFY", "COMPLETE")) attempted.add(step.action to step.actionInput)
+            scratchpad.appendLine("Previous step ${step.stepNumber} [${step.action}]: ${step.observation.take(800)}")
+        }
+        if (previousSteps.isNotEmpty()) scratchpad.appendLine("Resumed mission: prior effects may persist. Reobserve state before further changes; never blindly replay actions.")
 
         val useLocalPlanner = preferLocalLlm || (!MistralApiService.isConfigured() && !AnthropicApiService.isConfigured())
 
@@ -81,7 +87,8 @@ class AutonomousAgentEngine(
                 mistral.sendMessage(listOf(Message(role = MessageRole.USER, content = prompt)), systemPrompt, memories, useWebSearch = false)
             }
 
-        for (stepNum in 1..MAX_STEPS) {
+        val offset = previousSteps.maxOfOrNull { it.stepNumber } ?: 0
+        for (stepNum in (offset + 1)..(offset + MAX_STEPS)) {
             if (cancelled) {
                 return@withContext AgentTask(
                     goal = goal,
@@ -98,7 +105,7 @@ class AutonomousAgentEngine(
                 Ești Agentul Autonom ReAct Fără Limitări din AriSoft v2.0 (Anul 2026).
                 CONTEXT TEMPORAL LIVE: $nowContext
                 OBIECTIV UTILIZATOR: $goal
-                PASUL CURENT: $stepNum din $MAX_STEPS
+                PASUL CURENT: $stepNum (session budget $MAX_STEPS)
                 
                 CURRENT PLAN (revise when evidence changes): $missionPlan
                 First create a PLAN with ordered subgoals, dependencies and observable acceptance criteria. Revise it after failures. A plan is not evidence of execution.
