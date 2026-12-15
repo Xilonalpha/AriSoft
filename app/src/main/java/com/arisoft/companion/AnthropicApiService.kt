@@ -157,11 +157,10 @@ class AnthropicApiService {
             if (onDelta != null) {
                 val output = StringBuilder()
                 var finished = false
-                client.newCall(request).execute().use { response ->
+                client.newCall(request).consumeCancellable { response ->
                     check(response.isSuccessful) { "HTTP ${response.code}" }
                     val source = checkNotNull(response.body).source()
                     while (true) {
-                        kotlinx.coroutines.currentCoroutineContext().ensureActive()
                         val line = source.readUtf8Line() ?: break
                         if (!line.startsWith("data:")) continue
                         val data = line.substringAfter("data:").trim()
@@ -177,8 +176,8 @@ class AnthropicApiService {
                 check(finished && output.isNotBlank()) { "Flux incomplet sau gol" }
                 return@withContext Result.success(output.toString())
             }
-            val raw = client.newCall(request).execute().use { r ->
-                if (!r.isSuccessful) return@withContext Result.failure(Exception("HTTP ${r.code}"))
+            val raw = client.newCall(request).consumeCancellable { r ->
+                check(r.isSuccessful) { "HTTP ${r.code}" }
                 r.body?.string().orEmpty()
             }
 
