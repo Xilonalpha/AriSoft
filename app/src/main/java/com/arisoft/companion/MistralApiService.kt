@@ -2,6 +2,7 @@ package com.arisoft.companion
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.*
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -66,7 +67,8 @@ class MistralApiService {
         messages: List<Message>,
         systemPrompt: String,
         memories: List<MemoryEntry> = emptyList(),
-        useWebSearch: Boolean = false
+        useWebSearch: Boolean = false,
+        onDelta: ((String) -> Unit)? = null
     ): Result<String> = withContext(Dispatchers.IO) {
         if (!isConfigured()) {
             return@withContext HybridFreeAi.send(messages)
@@ -122,6 +124,7 @@ class MistralApiService {
             }
 
             val bodyJson = buildJsonObject {
+                if (onDelta != null) put("stream", true)
                 put("model", modelId)
                 put("messages", msgArray)
                 put("temperature", 0.7)
@@ -135,6 +138,29 @@ class MistralApiService {
                 .post(bodyJson.toRequestBody("application/json".toMediaType()))
                 .build()
 
+            if (onDelta != null) {
+                val output = StringBuilder()
+                var finished = false
+                client.newCall(req).execute().use { response ->
+                    check(response.isSuccessful) { "HTTP ${response.code}" }
+                    val source = checkNotNull(response.body).source()
+                    while (true) {
+                        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                        val line = source.readUtf8Line() ?: break
+                        if (!line.startsWith("data:")) continue
+                        val data = line.substringAfter("data:").trim()
+                        if (data == "[DONE]") { finished = true; break }
+                        val event = json.parseToJsonElement(data).jsonObject
+                        if (event["error"] != null || event["type"]?.jsonPrimitive?.contentOrNull == "error") error("Eroare streaming furnizor")
+                        val choice = (event["choices"] as? JsonArray)?.firstOrNull() as? JsonObject
+                        val delta = choice?.get("delta") as? JsonObject
+                        val text = (delta?.get("content") as? JsonPrimitive)?.contentOrNull
+                        if (!text.isNullOrEmpty()) { output.append(text); onDelta(output.toString()) }
+                    }
+                }
+                check(finished && output.isNotBlank()) { "Flux incomplet sau gol" }
+                return@withContext Result.success(output.toString())
+            }
             val raw = client.newCall(req).execute().use { r ->
                 if (!r.isSuccessful) return@withContext Result.failure(Exception("HTTP ${r.code}"))
                 r.body?.string().orEmpty()
