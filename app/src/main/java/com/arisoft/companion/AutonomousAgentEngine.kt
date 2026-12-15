@@ -7,6 +7,7 @@ import com.arisoft.companion.engines.OfflineLlmEngine
 import com.arisoft.companion.engines.OsOrchestratorEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -35,7 +36,8 @@ import kotlinx.coroutines.withContext
 
 class AutonomousAgentEngine(
     private val mistral: MistralApiService,
-    private val anthropic: AnthropicApiService
+    private val anthropic: AnthropicApiService,
+    private val localPlanner: (suspend (String, String) -> Result<String>)? = null
 ) {
     companion object {
         private const val MAX_STEPS = 15
@@ -66,7 +68,6 @@ class AutonomousAgentEngine(
         val steps = mutableListOf<AgentStep>()
         val scratchpad = StringBuilder()
 
-        val localDynamicQueue = buildDynamicLocalActionQueue(goal)
         val useLocalPlanner = preferLocalLlm || (!MistralApiService.isConfigured() && !AnthropicApiService.isConfigured())
 
         for (stepNum in 1..MAX_STEPS) {
@@ -107,47 +108,29 @@ class AutonomousAgentEngine(
                 - FILE_WRITE: [nume_fisier.ext | conținut]
                 - CLIPBOARD_WRITE: [text de copiat în clipboard]
                 - MEMORIZE: [cheie = valoare de salvat în memoria persistentă]
-                - COMPLETE: [răspunsul final complet, detaliat și structurat în română]
+                - COMPLETE: [final answer in the user's language; distinguish verified observations from unverified claims]
                 
                 ISTORIC PAȘI EXECUTAȚI PÂNĂ ACUM:
                 ${if (scratchpad.isEmpty()) "(Niciun pas executat încă)" else scratchpad.toString()}
                 
                 Răspunde în formatul EXACT:
-                THOUGHT: [raționamentul tău la pasul $stepNum]
+                THOUGHT: [brief action summary, not private reasoning]
                 ACTION: [NUME_UNEALTĂ]
                 ACTION_INPUT: [parametrul exact pentru unealtă sau raportul final dacă ACTION este COMPLETE]
             """.trimIndent()
 
-            val rawDecision = if (useLocalPlanner) {
-                val idx = stepNum - 1
-                if (idx < localDynamicQueue.size) {
-                    localDynamicQueue[idx](scratchpad.toString())
-                } else {
-                    buildFinalSynthesisDecision(goal, scratchpad.toString())
-                }
-            } else if (preferClaude && AnthropicApiService.isConfigured()) {
-                anthropic.sendMessage(
-                    listOf(Message(role = MessageRole.USER, content = reactPrompt)),
-                    systemPrompt,
-                    memories,
-                    useThinking = false,
-                    useWebSearch = false
-                ).getOrElse {
-                    val idx = stepNum - 1
-                    if (idx < localDynamicQueue.size) localDynamicQueue[idx](scratchpad.toString())
-                    else buildFinalSynthesisDecision(goal, scratchpad.toString())
-                }
+            val decision = if (useLocalPlanner) {
+                localPlanner?.invoke(reactPrompt, systemPrompt)
+                    ?: Result.failure(IllegalStateException("Local LLM planner unavailable"))
+            } else if (AnthropicApiService.isConfigured() && (preferClaude || !MistralApiService.isConfigured())) {
+                anthropic.sendMessage(listOf(Message(role = MessageRole.USER, content = reactPrompt)), systemPrompt, memories, useThinking = false, useWebSearch = false)
             } else {
-                mistral.sendMessage(
-                    listOf(Message(role = MessageRole.USER, content = reactPrompt)),
-                    systemPrompt,
-                    memories,
-                    useWebSearch = false
-                ).getOrElse {
-                    val idx = stepNum - 1
-                    if (idx < localDynamicQueue.size) localDynamicQueue[idx](scratchpad.toString())
-                    else buildFinalSynthesisDecision(goal, scratchpad.toString())
-                }
+                mistral.sendMessage(listOf(Message(role = MessageRole.USER, content = reactPrompt)), systemPrompt, memories, useWebSearch = false)
+            }
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            val rawDecision = decision.getOrElse {
+                return@withContext AgentTask(goal = goal, status = TaskStatus.FAILED, steps = steps,
+                    finalResult = "Planner unavailable: ${it.message}. No scripted fallback executed.")
             }
 
             val thought = rawDecision.substringAfter("THOUGHT:", "")
@@ -166,13 +149,13 @@ class AutonomousAgentEngine(
                     val q = actionInput.ifBlank { goal }
                     val web = anthropic.fetchWebSearchContext(q)
                     web.ifBlank {
-                        "Sinteză locală & indexare cunoștințe 2026 efectuată pentru '$q'."
+                        "SEARCH_FAILED: no web results returned."
                     }
                 }
 
                 "WEB_FETCH" -> {
-                    val targetUrl = actionInput.ifBlank { "https://ro.wikipedia.org" }
-                    anthropic.fetchUrlContent(targetUrl)
+                    val targetUrl = actionInput
+                    if (targetUrl.isBlank()) "WEB_FETCH_FAILED: URL missing." else anthropic.fetchUrlContent(targetUrl)
                 }
 
                 "EXECUTE_CODE", "CODE" -> {
