@@ -822,6 +822,14 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
         chatJob = viewModelScope.launch {
           try {
             val s = requestState
+            if (s.autoGenesisEnabled) {
+                val analysis = genesis.analyzeSession(listOf(userMsg), _state.value.memories, s.systemPrompt)
+                val entries = analysis.newMemories + analysis.updatedMemories
+                if (entries.isNotEmpty()) {
+                    for (entry in entries) repo.addMemory(entry)
+                    _state.update { it.copy(genesisNotification = analysis.sessionSummary) }
+                }
+            }
             val telemetry = formatDeviceTelemetry()
 
             // Verificam mai intai daca mesajul din Chat cere executia directa a unui instrument (Poza, Video, Cod, WhatsApp, YouTube, Ecran, Joc, OS)
@@ -922,13 +930,7 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
                     }
 
                     val lowerContent = content.lowercase()
-                    val hasPersonalFact = lowerContent.contains("mă cheamă") || lowerContent.contains("ma cheama") ||
-                        lowerContent.contains("numele meu") || lowerContent.contains("prefer") ||
-                        lowerContent.contains("îmi place") || lowerContent.contains("obiectivul meu")
 
-                    if (s.autoGenesisEnabled && (hasPersonalFact || (currentMessages.size >= 4 && currentMessages.size % 4 == 0))) {
-                        runAutoGenesis()
-                    }
                 },
                 onFailure = { err ->
                     _state.update {
@@ -1738,7 +1740,7 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
     // ══════════════════════════════════════════════════════════════
 
     private fun runAutoGenesis() {
-        _state.update { it.copy(genesisNotification = "Auto-Genesis: învățarea automată necesită validare; memoria și promptul nu au fost modificate.") }
+        _state.update { it.copy(genesisNotification = "AutoGenesis: folosește Reține: cheie = valoare pentru salvarea explicită. Promptul nu este modificat automat.") }
     }
 
     private fun triggerManualEvolution() {
