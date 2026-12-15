@@ -72,6 +72,7 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
         MistralApiService.selectedModelId = cloudModels.getString("mistral", null)?.takeIf { it.isNotBlank() } ?: AiEngine.MISTRAL.modelId
         HybridFreeAi.initialize(app)
         loadPersistedState()
+        restoreAgentHistory()
         observeMeshNetwork()
         observeQuantumContext()
         observeVoiceAssistant()
@@ -975,6 +976,23 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
     // 2. AUTONOMOUS AGENT (ReAct Multi-Step + Cautare Web + Cod)
     // ══════════════════════════════════════════════════════════════
 
+    private fun restoreAgentHistory() {
+        viewModelScope.launch {
+            try {
+                val restored = repo.loadAgentTasks().map {
+                    if (it.status in listOf(TaskStatus.THINKING, TaskStatus.EXECUTING))
+                        it.copy(status = TaskStatus.FAILED, finalResult = "Interrupted by process restart; prior actions may have taken effect.")
+                    else it
+                }
+                _state.update { state ->
+                    val merged = (state.agentTasks + restored).distinctBy { it.id }
+                    state.copy(agentTasks = merged, currentTask = state.currentTask ?: merged.firstOrNull())
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { _state.update { it.copy(error = "Mission history unavailable: ${e.message}") } }
+        }
+    }
+
     private var agentJob: Job? = null
 
     private fun runAgentTask(goal: String) {
@@ -990,6 +1008,7 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
 
         agentJob = viewModelScope.launch {
           try {
+            repo.saveAgentTask(task)
             val s = _state.value
             val completed = agent.executeTask(
                 goal = goal,
@@ -1048,6 +1067,7 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
                     agentTasks = listOf(completed.copy(id = task.id)) + state.agentTasks.drop(1)
                 )
             }
+            repo.saveAgentTask(completed.copy(id = task.id, createdAt = task.createdAt))
             if (_state.value.autoSpeakReplies && completed.finalResult.isNotBlank()) {
                 speakText(completed.finalResult, "agent_tts")
             }
