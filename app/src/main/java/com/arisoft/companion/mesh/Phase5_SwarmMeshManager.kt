@@ -72,7 +72,7 @@ class SwarmMeshManager(private val context: Context) {
         _isRunning.value = true
 
         discoveryService.initialize()
-        tcpTransport.startServer()
+        appendLog("Doar descoperire noduri; transportul TCP este dezactivat până la autentificare.")
         discoveryService.broadcastLocalCapabilities()
         discoveryService.startDiscovery(::appendLog)
 
@@ -87,8 +87,9 @@ class SwarmMeshManager(private val context: Context) {
             }
         }
 
-        appendLog("Roiul AriSoft a pornit. Nod local: ${_localCapability.value.deviceName} (Scor=${"%.2f".format(_localCapability.value.computeScore())})")
+        appendLog("Descoperirea nodurilor a pornit (fără inferență distribuită). Nod local: ${_localCapability.value.deviceName} (Scor=${"%.2f".format(_localCapability.value.computeScore())})")
         recomputeExecutionPlan()
+        _pipelineStatus.value = "Descoperire experimentală; transport și inferență indisponibile."
     }
 
     fun stopSwarm() {
@@ -126,7 +127,7 @@ class SwarmMeshManager(private val context: Context) {
             ramPerLayerMb = ramPerLayerMb,
             allNodes = nodes
         )
-        _currentPlan.value = plan
+        _currentPlan.value = null
         return plan
     }
 
