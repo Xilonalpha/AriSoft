@@ -285,6 +285,7 @@ class VoiceAssistantEngine(
                     
                     if (android.os.Build.VERSION.SDK_INT >= 34 && automaticLanguageDetection && speechLanguageTag == null) {
                         putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_DETECTION, true)
+                        putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_SWITCH, RecognizerIntent.LANGUAGE_SWITCH_BALANCED)
                     }
                     putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                     putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
