@@ -1632,6 +1632,11 @@ class OsOrchestratorEngine(private val context: Context) {
     }
 
     // ── 9. Actiuni rapide de sistem ───────────────────────────────
+    suspend fun fillAgentField(pkg: String, id: String, value: String): String = withContext(Dispatchers.Main) {
+        AriSoftAccessibilityService.instance?.fillExactAgentField(pkg, id, value)
+            ?: "UI_FILL_FAILED: accessibility unavailable"
+    }
+
     suspend fun observeAgentUi(): String = withContext(Dispatchers.Main) {
         val service = AriSoftAccessibilityService.instance ?: return@withContext "UI_OBSERVE_FAILED: accessibility unavailable"
         val snap = service.refreshScreenSnapshot()
