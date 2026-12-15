@@ -16,11 +16,11 @@ class PcmRecognitionSessionTest {
     @Test fun preRollBeforeLiveAndFinish() {
         val fake = Fake()
         PcmRecognitionSession(fake).use {
-            it.start(shortArrayOf(7, 8))
+            it.start(shortArrayOf(7, 8), "it-IT")
             it.acceptLiveFrame(ShortArray(512) { 9 })
             assertEquals("test", it.finish())
         }
-        assertEquals(listOf("ro-RO:16000", "pcm:2:7", "pcm:512:9", "finish", "close"), fake.events)
+        assertEquals(listOf("it-IT:16000", "pcm:2:7", "pcm:512:9", "finish", "close"), fake.events)
     }
 
     @Test fun activeCloseCancelsOnlyOnce() {
@@ -29,7 +29,7 @@ class PcmRecognitionSessionTest {
         session.start(shortArrayOf())
         session.close()
         session.close()
-        assertEquals(listOf("ro-RO:16000", "cancel", "close"), fake.events)
+        assertEquals(listOf("${java.util.Locale.getDefault().toLanguageTag()}:16000", "cancel", "close"), fake.events)
     }
 
     @Test(expected = IllegalStateException::class)
