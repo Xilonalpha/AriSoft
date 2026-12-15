@@ -13,6 +13,7 @@ class MistralApiService {
 
     companion object {
         @Volatile var API_KEY: String = ""
+        @Volatile var selectedModelId: String = AiEngine.MISTRAL.modelId
         private const val MISTRAL_URL = "https://api.mistral.ai/v1/chat/completions"
 
         fun isConfigured(): Boolean =
@@ -106,7 +107,7 @@ class MistralApiService {
             }
 
             val bodyJson = buildJsonObject {
-                put("model", AiEngine.MISTRAL.modelId)
+                put("model", selectedModelId)
                 put("messages", msgArray)
                 put("temperature", 0.7)
                 put("max_tokens", 2048)
