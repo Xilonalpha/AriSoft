@@ -261,6 +261,38 @@ class OsOrchestratorEngine(private val context: Context) {
         return "Mesaj pregătit; NU a fost trimis automat. Apasă Trimite în WhatsApp."
     }
 
+    suspend fun openCommunication(command: String): String? {
+        val raw = command.trim()
+        val call = Regex("""^(?:sună|suna|apelează|apeleaza|call|chiama) (?:pe )?(.+)$""", RegexOption.IGNORE_CASE).matchEntire(raw)
+        val sms = Regex("""^(?:trimite|scrie|send|invia) (?:un |a )?sms (?:lui |către |catre |to |a )?([^:]+):\s*([\s\S]+)$""", RegexOption.IGNORE_CASE).matchEntire(raw)
+        val email = Regex("""^(?:trimite|scrie|send|invia) (?:un |an |una )?(?:email|e-mail) (?:către |catre |to |a )?([^\s:@]+@[^\s:@]+):\s*([\s\S]+)$""", RegexOption.IGNORE_CASE).matchEntire(raw)
+        val intent = when {
+            email != null -> {
+                val body = email.groupValues[2].trim()
+                if (body.isBlank()) return "Message required."
+                Intent(Intent.ACTION_SENDTO, Uri.fromParts("mailto", email.groupValues[1], null)).putExtra(Intent.EXTRA_TEXT, body)
+            }
+            call != null || sms != null -> {
+                val who = (call ?: sms!!).groupValues[1].trim()
+                val phone = extractPhoneNumber(who) ?: withContext(Dispatchers.IO) { lookupContactPhoneByName(who) }
+                    ?: return "Contact not uniquely resolved. Provide an international number or grant contacts access."
+                if (call != null) Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", "+$phone", null))
+                else {
+                    val body = sms!!.groupValues[2].trim()
+                    if (body.isBlank()) return "Message required."
+                    Intent(Intent.ACTION_SENDTO, Uri.fromParts("smsto", "+$phone", null)).putExtra("sms_body", body)
+                }
+            }
+            else -> return null
+        }
+        return withContext(Dispatchers.Main) {
+            runCatching {
+                context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                if (call != null) "Dialer opened; press call to connect." else "Message prepared; press Send in the app."
+            }.getOrElse { "Communication app unavailable." }
+        }
+    }
+
     private fun extractPhoneNumber(input: String): String? {
         if (!input.trim().matches(Regex("[+0-9 ()-]+"))) return null
         val raw = android.telephony.PhoneNumberUtils.normalizeNumber(input)
