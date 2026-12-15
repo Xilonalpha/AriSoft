@@ -1596,31 +1596,31 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
                     return@launch
                 }
 
-                lower.contains("wifi") || lower.contains("wi-fi") || (lower.contains("internet") && lower.contains("set")) -> {
+                lower.matches(Regex("^(deschide|arată) (setările |setari |setări )?(wi-?fi|internet)[.!]?$")) -> {
                     val opened = runCatching { osOrchestratorEngine.openSystemSettings("wifi") }.isSuccess
                     finishVoiceCommandWithSpeech(command, if (opened) "Solicitare de deschidere transmisă către Android." else "Deschiderea a eșuat.")
                     return@launch
                 }
 
-                lower.contains("bluetooth") && (lower.contains("set") || lower.contains("deschide") || lower.contains("pornește")) -> {
+                lower.matches(Regex("^(deschide|arată) (setările |setari |setări )?bluetooth[.!]?$")) -> {
                     val opened = runCatching { osOrchestratorEngine.openSystemSettings("bluetooth") }.isSuccess
                     finishVoiceCommandWithSpeech(command, if (opened) "Solicitare de deschidere transmisă către Android." else "Deschiderea a eșuat.")
                     return@launch
                 }
 
-                lower.contains("luminozitate") || (lower.contains("ecran") && lower.contains("set")) -> {
+                lower.matches(Regex("^deschide (setările |setari |setări )?(de )?(luminozitate|ecran)[.!]?$")) -> {
                     val opened = runCatching { osOrchestratorEngine.openSystemSettings() }.isSuccess
                     finishVoiceCommandWithSpeech(command, if (opened) "Solicitare de deschidere transmisă către Android." else "Deschiderea a eșuat.")
                     return@launch
                 }
 
-                lower.contains("sunet") || lower.contains("volum") -> {
+                lower.matches(Regex("^deschide (setările |setari |setări )?(de )?(sunet|volum)[.!]?$")) -> {
                     val opened = runCatching { osOrchestratorEngine.openSystemSettings() }.isSuccess
                     finishVoiceCommandWithSpeech(command, if (opened) "Solicitare de deschidere transmisă către Android." else "Deschiderea a eșuat.")
                     return@launch
                 }
 
-                lower.startsWith("deschide ") || lower.contains("pornește aplicația") || lower.contains("lansează ") -> {
+                lower.startsWith("deschide ") || lower.startsWith("pornește aplicația ") || lower.startsWith("lansează ") -> {
                     val target = lower
                         .removePrefix("deschide ")
                         .replace("pornește aplicația", "")
