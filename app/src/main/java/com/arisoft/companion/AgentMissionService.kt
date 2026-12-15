@@ -12,6 +12,12 @@ import kotlinx.coroutines.*
 /** Explicitly started mission runner; no automatic replay after process death. */
 class AgentMissionService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    companion object {
+        private val _active = kotlinx.coroutines.flow.MutableStateFlow(false)
+        val active: kotlinx.coroutines.flow.StateFlow<Boolean> = _active
+        private val _checkpoint = kotlinx.coroutines.flow.MutableStateFlow<AgentTask?>(null)
+        val checkpoint: kotlinx.coroutines.flow.StateFlow<AgentTask?> = _checkpoint
+    }
     private var mission: Job? = null
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -24,6 +30,7 @@ class AgentMissionService : Service() {
         startForeground(7812, Notification.Builder(this, "agent_mission")
             .setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("AriSoft agent")
             .setContentText("Mission running").setOngoing(true).build())
+        _active.value = true
         mission = scope.launch {
             val repo = AriSoftRepository(application)
             val mistral = MistralApiService()
@@ -35,6 +42,7 @@ class AgentMissionService : Service() {
             var task = AgentTask(goal = goal, status = TaskStatus.THINKING)
             try {
                 repo.saveAgentTask(task)
+                _checkpoint.value = task
                 val result = engine.executeTask(goal = goal, memories = emptyList(),
                     systemPrompt = "Execute the user mission and report observed results accurately.",
                     codeEngine = CodeCompilerEngine(mistral, anthropic, cacheDir),
@@ -53,6 +61,7 @@ class AgentMissionService : Service() {
             } catch (e: Exception) {
                 repo.saveAgentTask(task.copy(status = TaskStatus.FAILED, finalResult = "Mission failed: ${e.message}"))
             } finally {
+                _active.value = false
                 offline.release()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf(startId)
@@ -60,5 +69,10 @@ class AgentMissionService : Service() {
         }
         return START_NOT_STICKY
     }
-    override fun onDestroy() { scope.cancel(); super.onDestroy() }
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        mission?.cancel()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf(startId)
+    }
+    override fun onDestroy() { _active.value = false; scope.cancel(); super.onDestroy() }
 }
