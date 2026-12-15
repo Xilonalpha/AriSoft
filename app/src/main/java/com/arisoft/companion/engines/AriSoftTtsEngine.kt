@@ -201,6 +201,18 @@ class AriSoftTtsEngine(
      * Rostește textul specificat prin motorul nativ Android TextToSpeech.
      * Orice redare anterioară este oprită instantaneu fără a elibera microfonul prematur.
      */
+    /** Select voice between utterances; never mutate an active speech batch. */
+    fun selectSpeechLanguage(languageTag: String): Boolean {
+        if (_isSpeaking.value) return false
+        val engine = tts ?: return false
+        val locale = Locale.forLanguageTag(languageTag)
+        if (locale.language.isBlank() || locale.language == "und") return false
+        if (engine.isLanguageAvailable(locale) < TextToSpeech.LANG_AVAILABLE) return false
+        if (engine.setLanguage(locale) < TextToSpeech.LANG_AVAILABLE) return false
+        _statusLabel.value = "TTS • ${locale.displayLanguage} (${locale.toLanguageTag()})"
+        return true
+    }
+
     fun speak(rawText: String, utteranceTag: String = "msg_tts"): Boolean {
         val cleaned = sanitizeForSpeech(rawText)
         if (cleaned.isBlank()) return false
