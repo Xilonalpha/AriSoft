@@ -55,12 +55,12 @@ data class PeerCapability(
     val status: NodeStatus = NodeStatus.IDLE,
     val assignedLayerStart: Int = 0,
     val assignedLayerEnd: Int = 0,
-    val rttLatencyMs: Long = 10L,
+    val rttLatencyMs: Long = -1L,
     val lastSeenTimestamp: Long = System.currentTimeMillis()
 ) {
     fun computeScore(): Double {
         if (status == NodeStatus.OVERHEATING || status == NodeStatus.OFFLINE) return 0.01
-        if (batteryPercent < 15 && !isCharging) return 0.05
+        if (batteryPercent in 0..14 && !isCharging) return 0.05
 
         val ramFactor = (availableRamMb.toDouble() / 4096.0).coerceIn(0.1, 4.0)
         val cpuFactor = (cpuCores * (cpuMaxFreqMhz / 1000.0)) / 16.0
@@ -70,7 +70,7 @@ data class PeerCapability(
             2 -> 0.6
             else -> 0.15
         }
-        val latencyPenalty = (100.0 / (rttLatencyMs + 50.0)).coerceIn(0.2, 1.5)
+        val latencyPenalty = if (rttLatencyMs >= 0) (100.0 / (rttLatencyMs + 50.0)).coerceIn(0.2, 1.5) else 0.0
         val gpuBonus = if (hasVulkanGpu) 1.35 else 1.0
 
         return (ramFactor * 0.40 + cpuFactor * 0.30 + batteryFactor * 0.15 + latencyPenalty * 0.15) *
@@ -88,7 +88,7 @@ class HardwareCapabilityProfiler(private val context: Context) {
     }
 
     fun snapshotLocalCapability(
-        ipAddress: String = "192.168.49.1",
+        ipAddress: String = "",
         port: Int = 8988,
         currentStatus: NodeStatus = NodeStatus.IDLE
     ): PeerCapability {
@@ -102,9 +102,9 @@ class HardwareCapabilityProfiler(private val context: Context) {
         val maxFreqKhz = readCpuMaxFreqKhz()
 
         val batteryIntent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-        val level = batteryIntent?.getIntExtra(BatteryManager.EXTRA_LEVEL, 50) ?: 50
+        val level = batteryIntent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
         val scale = batteryIntent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
-        val batteryPct = (level * 100) / scale.coerceAtLeast(1)
+        val batteryPct = if (level >= 0 && scale > 0) (level * 100) / scale else -1
         val plug = batteryIntent?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0
         val isCharging = plug != 0
 
@@ -115,7 +115,7 @@ class HardwareCapabilityProfiler(private val context: Context) {
 
         val finalStatus = when {
             thermal >= 3 -> NodeStatus.OVERHEATING
-            batteryPct < 12 && !isCharging -> NodeStatus.LOW_BATTERY
+            batteryPct in 0..11 && !isCharging -> NodeStatus.LOW_BATTERY
             else -> currentStatus
         }
 
@@ -139,9 +139,9 @@ class HardwareCapabilityProfiler(private val context: Context) {
     private fun readCpuMaxFreqKhz(): Long {
         return try {
             val file = File("/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq")
-            if (file.exists()) file.readText().trim().toLong() else 2400000L
+            if (file.exists()) file.readText().trim().toLong() else 0L
         } catch (e: Exception) {
-            2400000L
+            0L
         }
     }
 }
@@ -168,7 +168,7 @@ class WifiDirectDiscoveryService(
         channel = wifiP2pManager?.initialize(context, context.mainLooper, null)
     }
 
-    fun broadcastLocalCapabilities(ipAddress: String = "192.168.49.1", port: Int = 8988) {
+    fun broadcastLocalCapabilities(ipAddress: String = "", port: Int = 8988) {
         val mgr = wifiP2pManager ?: return
         val ch = channel ?: return
         val cap = profiler.snapshotLocalCapability(ipAddress, port)
@@ -212,6 +212,7 @@ class WifiDirectDiscoveryService(
         val txtListener = WifiP2pManager.DnsSdTxtRecordListener { fullDomain, record, device ->
             if (fullDomain.contains(SERVICE_INSTANCE)) {
                 val cap = parseTxtRecord(record, device)
+                if (cap.nodeId == profiler.localNodeId) return@DnsSdTxtRecordListener
                 _discoveredPeers.update { current -> current + (cap.nodeId to cap) }
                 onLog("Nod descoperit prin DNS-SD: ${cap.deviceName} (${cap.availableRamMb}MB RAM liber, scor=${"%.2f".format(cap.computeScore())})")
             }
@@ -255,15 +256,15 @@ class WifiDirectDiscoveryService(
             deviceName = record["name"] ?: device.deviceName ?: "AriSoft-Peer",
             ipAddress = record["ip"] ?: "",
             port = record["port"]?.toIntOrNull() ?: 8988,
-            availableRamMb = record["ram_mb"]?.toLongOrNull() ?: 1024L,
-            totalRamMb = record["total_ram"]?.toLongOrNull() ?: 4096L,
-            cpuCores = record["cores"]?.toIntOrNull() ?: 4,
-            cpuMaxFreqMhz = record["freq_mhz"]?.toLongOrNull() ?: 2000L,
-            batteryPercent = record["bat"]?.toIntOrNull() ?: 50,
+            availableRamMb = record["ram_mb"]?.toLongOrNull() ?: 0L,
+            totalRamMb = record["total_ram"]?.toLongOrNull() ?: 0L,
+            cpuCores = record["cores"]?.toIntOrNull() ?: 0,
+            cpuMaxFreqMhz = record["freq_mhz"]?.toLongOrNull() ?: 0L,
+            batteryPercent = record["bat"]?.toIntOrNull() ?: -1,
             isCharging = record["chg"] == "1",
             thermalStatus = record["therm"]?.toIntOrNull() ?: 0,
             hasVulkanGpu = record["vulkan"] == "1",
-            status = runCatching { NodeStatus.valueOf(record["status"] ?: "IDLE") }.getOrDefault(NodeStatus.IDLE)
+            status = runCatching { NodeStatus.valueOf(record["status"] ?: "OFFLINE") }.getOrDefault(NodeStatus.OFFLINE)
         )
     }
 
