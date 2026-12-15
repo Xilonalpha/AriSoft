@@ -720,7 +720,9 @@ fun OsScreen(osEngine: OsOrchestratorEngine) {
 
                 Button(
                     onClick = {
-                        waStatus = osEngine.sendWhatsAppMessage(waRecipient, waMessage)
+                        val recipient = waRecipient
+                        val message = waMessage
+                        scope.launch { waStatus = osEngine.sendWhatsAppMessage(recipient, message) }
                     },
                     modifier = Modifier
                         .fillMaxWidth()
@@ -750,7 +752,8 @@ fun OsScreen(osEngine: OsOrchestratorEngine) {
                     )
                     Button(
                         onClick = {
-                            ytStatus = osEngine.playOnYouTube(ytQuery)
+                            val query = ytQuery
+                            scope.launch { ytStatus = osEngine.playOnYouTube(query) }
                         },
                         modifier = Modifier.testTag("play_youtube_button"),
                         colors = ButtonDefaults.buttonColors(containerColor = AriSoftRed)
