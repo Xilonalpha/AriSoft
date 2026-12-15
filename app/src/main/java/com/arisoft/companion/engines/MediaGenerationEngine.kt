@@ -1127,6 +1127,31 @@ class MediaGenerationEngine(
         finally { withContext(kotlinx.coroutines.NonCancellable + Dispatchers.Main) { tts.shutdown() } }
     }
 
+    private fun downloadMedia(url: String, maxBytes: Long): ByteArray {
+        require(android.net.Uri.parse(url).scheme == "https")
+        return client.newCall(Request.Builder().url(url).build()).execute().use { response ->
+            check(response.isSuccessful) { "HTTP ${response.code}" }
+            val body = requireNotNull(response.body)
+            require(body.contentLength() <= maxBytes)
+            val source = body.source()
+            require(!source.request(maxBytes + 1)) { "Fișier prea mare" }
+            source.readByteArray().also { require(it.isNotEmpty()) }
+        }
+    }
+
+    private fun measuredDuration(file: File, video: Boolean): Int {
+        val retriever = android.media.MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(file.absolutePath)
+            val key = if (video) android.media.MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO else android.media.MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO
+            require(retriever.extractMetadata(key) == "yes")
+            val ms = requireNotNull(retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull())
+            require(ms > 0)
+            return ((ms + 999) / 1000).toInt()
+        } catch (e: Exception) { file.delete(); throw e }
+        finally { retriever.release() }
+    }
+
     suspend fun generateSpeech(
         text: String,
         voiceId: String = VOICE_RACHEL,
@@ -1155,14 +1180,14 @@ class MediaGenerationEngine(
                 .post(bodyJson.toRequestBody("application/json".toMediaType()))
                 .build()
 
-            val response = client.newCall(req).execute()
-            if (!response.isSuccessful) {
-                val err = response.body?.string() ?: ""
-                return@withContext Result.failure(Exception("ElevenLabs ${response.code}: $err"))
+            val bytes = client.newCall(req).execute().use { response ->
+                check(response.isSuccessful) { "ElevenLabs HTTP ${response.code}" }
+                val body = requireNotNull(response.body)
+                require(body.contentType()?.type == "audio")
+                val source = body.source()
+                require(!source.request(16L * 1024 * 1024 + 1)) { "Audio prea mare" }
+                source.readByteArray().also { require(it.isNotEmpty()) }
             }
-
-            val bytes = response.body?.bytes()
-                ?: return@withContext Result.failure(Exception("Audio gol"))
 
             val file = File(mediaDir, "tts_${System.currentTimeMillis()}.mp3")
             FileOutputStream(file).use { it.write(bytes) }
@@ -1172,6 +1197,7 @@ class MediaGenerationEngine(
                     type = MediaType.AUDIO_SPEECH,
                     prompt = text,
                     localPath = file.absolutePath,
+                    durationSeconds = measuredDuration(file, false),
                     mimeType = "audio/mpeg",
                     metadata = mapOf(
                         "voice_id" to voiceId,
@@ -1195,23 +1221,8 @@ class MediaGenerationEngine(
         durationSeconds: Int = 15,
         onProgress: (String) -> Unit = {}
     ): Result<GeneratedMedia> = withContext(Dispatchers.IO) {
-        if (REPLICATE_API_KEY.isBlank()) {
-            onProgress("Sintetizare audio locală AriSoft (${genre.displayName})...")
-            val wavFile = synthesizeLocalMusicWav(genre, durationSeconds.coerceIn(5, 15))
-            return@withContext Result.success(
-                GeneratedMedia(
-                    type = MediaType.AUDIO_MUSIC,
-                    prompt = prompt,
-                    localPath = wavFile.absolutePath,
-                    durationSeconds = durationSeconds.coerceIn(5, 15),
-                    mimeType = "audio/wav",
-                    metadata = mapOf(
-                        "genre" to genre.displayName,
-                        "engine" to "Sintetizator procedural WAV (nu AI; nu interpretează promptul)"
-                    )
-                )
-            )
-        }
+        if (prompt.isBlank() || durationSeconds !in 5..30) return@withContext Result.failure(IllegalArgumentException("Prompt necesar; durata MusicGen trebuie să fie 5–30 secunde"))
+        if (REPLICATE_API_KEY.isBlank()) return@withContext Result.failure(IllegalStateException("MusicGen necesită configurarea Replicate; nu se generează muzică procedurală în locul cererii"))
 
         try {
             val fullPrompt = "$prompt, ${genre.displayName.lowercase()} style, high quality studio recording"
@@ -1232,9 +1243,7 @@ class MediaGenerationEngine(
                 ?: return@withContext Result.failure(Exception("MusicGen nu a returnat URL audio"))
 
             onProgress("Descarc fișierul audio...")
-            val audioBytes = client.newCall(Request.Builder().url(audioUrl).build())
-                .execute().body?.bytes()
-                ?: return@withContext Result.failure(Exception("Nu s-a putut descărca audio-ul"))
+            val audioBytes = downloadMedia(audioUrl, 32L * 1024 * 1024)
 
             val file = File(mediaDir, "music_${System.currentTimeMillis()}.mp3")
             FileOutputStream(file).use { it.write(audioBytes) }
@@ -1245,7 +1254,7 @@ class MediaGenerationEngine(
                     prompt = prompt,
                     url = audioUrl,
                     localPath = file.absolutePath,
-                    durationSeconds = durationSeconds,
+                    durationSeconds = measuredDuration(file, false),
                     mimeType = "audio/mpeg",
                     metadata = mapOf(
                         "genre" to genre.displayName,
@@ -1372,9 +1381,7 @@ class MediaGenerationEngine(
                 ?: return@withContext Result.failure(IllegalStateException("Motor video real indisponibil"))
 
             onProgress("Descarc videoclipul...")
-            val videoBytes = client.newCall(Request.Builder().url(videoUrl).build())
-                .execute().body?.bytes()
-                ?: return@withContext Result.failure(IllegalStateException("Motor video real indisponibil"))
+            val videoBytes = downloadMedia(videoUrl, 64L * 1024 * 1024)
 
             val file = File(mediaDir, "video_${System.currentTimeMillis()}.mp4")
             FileOutputStream(file).use { it.write(videoBytes) }
@@ -1391,7 +1398,7 @@ class MediaGenerationEngine(
                     prompt = cleanSubject,
                     url = videoUrl,
                     localPath = file.absolutePath,
-                    durationSeconds = durationSeconds,
+                    durationSeconds = measuredDuration(file, true),
                     mimeType = "video/mp4",
                     metadata = mapOf(
                         "enhanced_prompt" to enhancedPrompt,
