@@ -138,6 +138,7 @@ class OfflineLlmEngine(private val context: Context) {
     val tokensPerSecond: StateFlow<Float> = _tokensPerSecond.asStateFlow()
     private val lock = Mutex()
     private var engine: LlamaEngine? = null
+    private var loadedContext = 2048
     @Volatile private var loadedId: String? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile private var closed = false
@@ -165,22 +166,37 @@ class OfflineLlmEngine(private val context: Context) {
         val previous = engine; engine = null; loadedId = null; previous?.free()
         val file = GgufInstaller(context).obtain(id, download) { _loadProgress.value = it }
         _loadProgress.value = "Încărcare GGUF în memorie"
+        val metadata = LlamaEngine.readMetadata(file.absolutePath)
+        val memory = android.app.ActivityManager.MemoryInfo()
+        (context.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager).getMemoryInfo(memory)
+        val maxContext = metadata?.contextLength?.takeIf { it > 0 }?.coerceAtMost(Int.MAX_VALUE.toLong())?.toInt() ?: 2048
+        // Conservative f16 KV estimate; native allocation remains authoritative.
+        val kvBytes = metadata?.kvFullElementsPerToken?.takeIf { it > 0 }?.toDouble()?.times(2.0)
+        val budget = (memory.availMem - memory.threshold - file.length()).coerceAtLeast(0L) / 2
+        val estimated = if (kvBytes != null) (budget / kvBytes).toInt().coerceAtLeast(minOf(2048, maxContext)) else minOf(2048, maxContext)
+        val desired = minOf(maxContext, estimated)
         val next = LlamaEngine()
         try {
-            val backends = next.availableBackends()
-            val gpu = backends.any { it.type == "gpu" || it.type == "igpu" }
-            val layers = if (gpu) LlamaEngine.readMetadata(file.absolutePath)?.blockCount?.coerceIn(0L, Int.MAX_VALUE.toLong())?.toInt() ?: 0 else 0
-            try {
-                next.load(path = file.absolutePath, nGpuLayers = layers, nCtx = 2048, nThreads = 0)
-            } catch (e: IllegalStateException) {
-                if (layers == 0) throw e
-                next.free()
+            val gpu = next.availableBackends().any { it.type == "gpu" || it.type == "igpu" }
+            val layers = if (gpu) metadata?.blockCount?.coerceIn(0L, Int.MAX_VALUE.toLong())?.toInt() ?: 0 else 0
+            val attempts = listOf(layers to desired, 0 to desired, layers to minOf(2048, desired), 0 to minOf(2048, desired)).distinct()
+            var failure: IllegalStateException? = null
+            var loaded = false
+            for ((offload, ctx) in attempts) {
                 currentCoroutineContext().ensureActive()
-                _loadProgress.value = "Încărcare GPU eșuată; încerc CPU"
-                next.load(path = file.absolutePath, nGpuLayers = 0, nCtx = 2048, nThreads = 0)
+                try {
+                    _loadProgress.value = "Încărcare GGUF: context $ctx, straturi GPU solicitate $offload"
+                    next.load(path = file.absolutePath, nGpuLayers = offload, nCtx = ctx, nThreads = 0)
+                    loadedContext = ctx
+                    loaded = true
+                    break
+                } catch (e: IllegalStateException) {
+                    failure = e
+                    next.free()
+                }
             }
-        }
-        catch (e: Throwable) { runCatching { next.free() }; throw e }
+            if (!loaded) throw failure ?: IllegalStateException("Încărcare eșuată")
+        } catch (e: Throwable) { runCatching { next.free() }; throw e }
         if (closed) { next.free(); error("Runtime închis") }
         engine = next; loadedId = id
         _isLoaded.value = _currentModel.value == id
@@ -200,16 +216,23 @@ class OfflineLlmEngine(private val context: Context) {
                 require(prompt.isNotBlank()) { "Prompt gol" }
                 load(_currentModel.value, false)
                 val runtime = checkNotNull(engine)
-                val messages = mutableListOf(ChatMessage("system", systemPrompt.take(1000)))
-                val history = conversationHistory.filter { it.role != MessageRole.SYSTEM && !it.isThinking }.takeLast(6)
+                val history = conversationHistory.filter { it.role != MessageRole.SYSTEM && !it.isThinking }
                 val prior = if (history.lastOrNull()?.let { it.role == MessageRole.USER && it.content == prompt } == true) history.dropLast(1) else history
-                prior.forEach { messages.add(ChatMessage(if (it.role == MessageRole.USER) "user" else "assistant", it.content.take(600))) }
+                val messages = mutableListOf(ChatMessage("system", systemPrompt))
+                prior.forEach { messages.add(ChatMessage(if (it.role == MessageRole.USER) "user" else "assistant", it.content)) }
                 messages.add(ChatMessage("user", prompt))
                 val out = StringBuilder()
-                val formatted = runtime.formatChat(messages)
-                val promptTokens = runtime.tokenize(formatted).size
-                require(promptTokens < 2048) { "Conversația depășește contextul modelului (2048 tokeni)" }
-                runtime.chat(messages, SamplingParams(nPredict = 2048 - promptTokens)).collect {
+                var promptTokens = runtime.tokenize(runtime.formatChat(messages)).size
+                var removed = 0
+                val reserve = minOf(512, loadedContext / 4)
+                while (promptTokens > loadedContext - reserve && messages.size > 2) {
+                    messages.removeAt(1)
+                    removed++
+                    promptTokens = runtime.tokenize(runtime.formatChat(messages)).size
+                }
+                require(promptTokens < loadedContext) { "Promptul și instrucțiunile depășesc contextul disponibil ($loadedContext tokeni)" }
+                _loadProgress.value = "Context $loadedContext; $promptTokens tokeni prompt; $removed mesaje vechi omise"
+                runtime.chat(messages, SamplingParams(nPredict = loadedContext - promptTokens)).collect {
                     currentCoroutineContext().ensureActive()
                     check(!closed) { "Runtime închis" }
                     out.append(it)
