@@ -9,7 +9,8 @@ internal class NeuralCaptureSession(
     context: Context,
     private val onProbability: (Float) -> Unit,
     private val onFailure: (Exception) -> Unit,
-    private val onSpeechEvent: (SpeechActivityGate.Event) -> Unit = {}
+    private val onSpeechEvent: (SpeechActivityGate.Event) -> Unit = {},
+    private val requireEchoCancellation: Boolean = false
 ) : AutoCloseable {
     private val app = context.applicationContext
     private val running = AtomicBoolean(false)
@@ -32,6 +33,9 @@ internal class NeuralCaptureSession(
                         EchoCancelledCapture().use { capture ->
                             if (running.get()) {
                                 capture.start()
+                                check(!requireEchoCancellation || capture.echoEnabled) {
+                                    "Acoustic echo cancellation unavailable"
+                                }
                                 val assembler = PcmFrameAssembler()
                                 val gate = SpeechActivityGate()
                                 val buffer = ShortArray(1024)
