@@ -55,13 +55,8 @@ class SwarmCryptoManager {
         kpg.generateKeyPair()
     }
 
-    private val peerSessionKeys = mutableMapOf<String, SecretKey>()
+    private val peerSessionKeys = java.util.concurrent.ConcurrentHashMap<String, SecretKey>()
 
-    private val defaultSwarmKey: SecretKey by lazy {
-        val digest = MessageDigest.getInstance("SHA-256")
-            .digest("EVA1_SWARM_FALLBACK_MASTER_KEY_2026".toByteArray())
-        SecretKeySpec(digest, "AES")
-    }
 
     fun getLocalPublicKeyBytes(): ByteArray = keyPair.public.encoded
 
@@ -82,7 +77,7 @@ class SwarmCryptoManager {
     }
 
     fun encryptForPeer(peerNodeId: String?, plainBytes: ByteArray): ByteArray {
-        val key = peerSessionKeys[peerNodeId] ?: defaultSwarmKey
+        val key = peerNodeId?.let { peerSessionKeys[it] } ?: error("Nod fără sesiune criptografică")
         val iv = ByteArray(12).also { SecureRandom().nextBytes(it) }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(128, iv))
@@ -91,7 +86,8 @@ class SwarmCryptoManager {
     }
 
     fun decryptFromPeer(peerNodeId: String?, encryptedBytes: ByteArray): ByteArray {
-        val key = peerSessionKeys[peerNodeId] ?: defaultSwarmKey
+        val key = peerNodeId?.let { peerSessionKeys[it] } ?: error("Nod fără sesiune criptografică")
+        require(encryptedBytes.size >= 28)
         val iv = encryptedBytes.copyOfRange(0, 12)
         val body = encryptedBytes.copyOfRange(12, encryptedBytes.size)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
@@ -108,6 +104,7 @@ object TensorSerializer {
     }
 
     fun bytesToFloatArray(bytes: ByteArray): FloatArray {
+        require(bytes.size % 4 == 0)
         val floatBuffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
         val result = FloatArray(floatBuffer.remaining())
         floatBuffer.get(result)
@@ -127,33 +124,24 @@ class SwarmTcpTransport(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     fun startServer() {
-        if (serverJob?.isActive == true) return
-        serverJob = scope.launch {
-            try {
-                serverSocket = ServerSocket(localPort)
-                onLog("Server TCP Swarm activ pe portul $localPort (AES-256-GCM + ECDH)")
-                while (isActive) {
-                    val client = serverSocket?.accept() ?: break
-                    launch { handleIncomingClient(client) }
-                }
-            } catch (e: Exception) {
-                if (isActive) onLog("Server TCP oprit: ${e.message}")
-            }
-        }
+        onLog("Transport Swarm dezactivat: autentificarea nodurilor nu este implementată.")
     }
 
     private suspend fun handleIncomingClient(socket: Socket) {
         socket.use { sock ->
             try {
                 sock.tcpNoDelay = true
+                sock.soTimeout = 5000
                 val input = DataInputStream(sock.getInputStream())
 
                 val headerLen = input.readInt()
+                require(headerLen in 1..16384) { "Antet invalid" }
                 val headerBytes = ByteArray(headerLen)
                 input.readFully(headerBytes)
                 val header = json.decodeFromString<SwarmPacketHeader>(headerBytes.decodeToString())
 
                 val payloadLen = input.readInt()
+                require(payloadLen in 1..1048576) { "Payload invalid" }
                 val encryptedPayload = ByteArray(payloadLen)
                 input.readFully(encryptedPayload)
 
@@ -178,32 +166,7 @@ class SwarmTcpTransport(
         rawPayload: ByteArray,
         timeoutMs: Int = 5000
     ): Result<Long> = withContext(Dispatchers.IO) {
-        val start = System.currentTimeMillis()
-        try {
-            Socket().use { socket ->
-                socket.tcpNoDelay = true
-                socket.connect(InetSocketAddress(targetIp, targetPort), timeoutMs)
-                socket.soTimeout = timeoutMs
-
-                val output = DataOutputStream(socket.getOutputStream())
-                val headerBytes = json.encodeToString(header).encodeToByteArray()
-
-                val wirePayload = if (header.type == PacketType.HANDSHAKE_PUBKEY) {
-                    rawPayload
-                } else {
-                    crypto.encryptForPeer(header.targetNodeId, rawPayload)
-                }
-
-                output.writeInt(headerBytes.size)
-                output.write(headerBytes)
-                output.writeInt(wirePayload.size)
-                output.write(wirePayload)
-                output.flush()
-            }
-            Result.success(System.currentTimeMillis() - start)
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
+        Result.failure(IllegalStateException("Transport Swarm indisponibil până la autentificarea nodurilor"))
     }
 
     fun stopServer() {
