@@ -143,7 +143,11 @@ class VoiceAssistantEngine(
         isAwaitingDirectCommandAfterWake = true
         consecutiveErrors = 0
         _state.value = VoiceAssistantState.LISTENING_COMMAND
-        startListeningLoop(forceRestart = true)
+        mainHandler.post {
+            bargeIn.disarm {
+                if (isEnabled && !isPausedForTtsSpeaking) startListeningLoop(forceRestart = true)
+            }
+        }
     }
 
     // ── Suspendă microfonul cât timp AriSoft vorbește (evită auto-ecoul și suprapunerea) ──
@@ -163,20 +167,16 @@ class VoiceAssistantEngine(
     fun onAriSoftSpeakingFinished() {
         isPausedForTtsSpeaking = false
         mainHandler.removeCallbacksAndMessages(null)
-        mainHandler.post { bargeIn.disarm() }
-        if (isEnabled) {
-            mainHandler.postDelayed({
-                if (isEnabled && !isPausedForTtsSpeaking && _state.value != VoiceAssistantState.PROCESSING) {
-                    _state.value = if (isAwaitingDirectCommandAfterWake || !requireWakeWord) {
-                        VoiceAssistantState.LISTENING_COMMAND
-                    } else {
-                        VoiceAssistantState.LISTENING_WAKE_WORD
-                    }
+        mainHandler.post {
+            bargeIn.disarm {
+                if (!isEnabled) {
+                    _state.value = VoiceAssistantState.OFF
+                } else if (!isPausedForTtsSpeaking && _state.value != VoiceAssistantState.PROCESSING) {
+                    _state.value = if (isAwaitingDirectCommandAfterWake || !requireWakeWord)
+                        VoiceAssistantState.LISTENING_COMMAND else VoiceAssistantState.LISTENING_WAKE_WORD
                     startListeningLoop()
                 }
-            }, 450L)
-        } else {
-            _state.value = VoiceAssistantState.OFF
+            }
         }
     }
 
