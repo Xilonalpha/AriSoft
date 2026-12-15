@@ -144,6 +144,7 @@ class VoiceAssistantEngine(
     fun onAriSoftSpeakingFinished() {
         isPausedForTtsSpeaking = false
         mainHandler.removeCallbacksAndMessages(null)
+        mainHandler.post { bargeIn.disarm() }
         if (isEnabled) {
             mainHandler.postDelayed({
                 if (isEnabled && !isPausedForTtsSpeaking && _state.value != VoiceAssistantState.PROCESSING) {
