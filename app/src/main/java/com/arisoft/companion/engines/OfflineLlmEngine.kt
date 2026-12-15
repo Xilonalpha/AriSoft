@@ -166,12 +166,25 @@ class OfflineLlmEngine(private val context: Context) {
         val file = GgufInstaller(context).obtain(id, download) { _loadProgress.value = it }
         _loadProgress.value = "Încărcare GGUF în memorie"
         val next = LlamaEngine()
-        try { next.load(path = file.absolutePath, nGpuLayers = 0, nCtx = 2048, nThreads = 4) }
+        try {
+            val backends = next.availableBackends()
+            val gpu = backends.any { it.type == "gpu" || it.type == "igpu" }
+            val layers = if (gpu) LlamaEngine.readMetadata(file.absolutePath)?.blockCount?.coerceIn(0L, Int.MAX_VALUE.toLong())?.toInt() ?: 0 else 0
+            try {
+                next.load(path = file.absolutePath, nGpuLayers = layers, nCtx = 2048, nThreads = 0)
+            } catch (e: IllegalStateException) {
+                if (layers == 0) throw e
+                next.free()
+                currentCoroutineContext().ensureActive()
+                _loadProgress.value = "Încărcare GPU eșuată; încerc CPU"
+                next.load(path = file.absolutePath, nGpuLayers = 0, nCtx = 2048, nThreads = 0)
+            }
+        }
         catch (e: Throwable) { runCatching { next.free() }; throw e }
         if (closed) { next.free(); error("Runtime închis") }
         engine = next; loadedId = id
         _isLoaded.value = _currentModel.value == id
-        _loadProgress.value = "Model GGUF încărcat"
+        _loadProgress.value = "Model GGUF încărcat — backend raportat: ${next.activeBackend()}"
     }
     suspend fun generateOffline(
         prompt: String,
@@ -185,22 +198,25 @@ class OfflineLlmEngine(private val context: Context) {
             try {
                 _tokensPerSecond.value = 0f
                 require(prompt.isNotBlank()) { "Prompt gol" }
-                require(prompt.length <= 3000) { "Prompt prea lung pentru limita locală configurată" }
                 load(_currentModel.value, false)
                 val runtime = checkNotNull(engine)
                 val messages = mutableListOf(ChatMessage("system", systemPrompt.take(1000)))
-                val history = conversationHistory.filter { it.role != MessageRole.SYSTEM }.takeLast(6)
+                val history = conversationHistory.filter { it.role != MessageRole.SYSTEM && !it.isThinking }.takeLast(6)
                 val prior = if (history.lastOrNull()?.let { it.role == MessageRole.USER && it.content == prompt } == true) history.dropLast(1) else history
                 prior.forEach { messages.add(ChatMessage(if (it.role == MessageRole.USER) "user" else "assistant", it.content.take(600))) }
                 messages.add(ChatMessage("user", prompt))
                 val out = StringBuilder()
-                runtime.chat(messages, SamplingParams(nPredict = 256)).collect {
+                val formatted = runtime.formatChat(messages)
+                val promptTokens = runtime.tokenize(formatted).size
+                require(promptTokens < 2048) { "Conversația depășește contextul modelului (2048 tokeni)" }
+                runtime.chat(messages, SamplingParams(nPredict = 2048 - promptTokens)).collect {
                     currentCoroutineContext().ensureActive()
                     check(!closed) { "Runtime închis" }
                     out.append(it)
                 }
                 check(!closed) { "Runtime închis" }
                 check(out.isNotBlank()) { "Modelul nu a generat text" }
+                _tokensPerSecond.value = runtime.lastPerf()?.evalTokPerSec?.toFloat() ?: 0f
                 Result.success("[Local GGUF: ${loadedId}]\n${out.toString().trim()}")
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { Result.failure(e) }
