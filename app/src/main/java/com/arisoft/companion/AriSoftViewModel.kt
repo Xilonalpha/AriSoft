@@ -378,11 +378,13 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
 
             // ── Offline Local LLM Intents (Sincronizate cu Chat) ───
             is AriSoftIntent.SelectOfflineModel -> {
+                if (offlineLlmEngine.catalog.value.none { it.id == intent.modelId }) return
                 offlineLlmEngine.selectModel(intent.modelId)
                 _state.update { it.copy(offlineModelId = intent.modelId) }
             }
             is AriSoftIntent.LoadOfflineModel -> {
-                val modelName = OfflineLlmEngine.AVAILABLE_MODELS.find { it.id == intent.modelId }?.displayName ?: intent.modelId
+                if (offlineLlmEngine.catalog.value.none { it.id == intent.modelId }) return
+                val modelName = offlineLlmEngine.catalog.value.find { it.id == intent.modelId }?.displayName ?: intent.modelId
                 _state.update {
                     it.copy(
                         offlineModelId = intent.modelId,
@@ -500,7 +502,7 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun buildInternalScreenSummary(): String {
         val s = _state.value
-        val modelName = OfflineLlmEngine.AVAILABLE_MODELS.find { it.id == s.offlineModelId }?.displayName ?: s.offlineModelId
+        val modelName = offlineLlmEngine.catalog.value.find { it.id == s.offlineModelId }?.displayName ?: s.offlineModelId
         return buildString {
             appendLine("• Tab Activ în AriSoft: ${s.activeTab.label} (${s.activeTab.subtitle})")
             appendLine("• Motor AI Selectat în Setări: ${s.selectedEngine.displayName} (Model Local: $modelName)")
@@ -522,7 +524,7 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
         val trimmed = content.trim()
         val lower = trimmed.lowercase()
         val isLocal = _state.value.selectedEngine == AiEngine.LOCAL_LLM
-        val activeLocalModelName = OfflineLlmEngine.AVAILABLE_MODELS
+        val activeLocalModelName = offlineLlmEngine.catalog.value
             .find { it.id == _state.value.offlineModelId }?.displayName ?: "AriSoft Local LLM"
 
         // 1. VIZIUNE ÎN TIMP REAL A ECRANULUI TELEFONULUI ("ce vezi pe ecran", "citește ecranul", "vezi ecranul")
