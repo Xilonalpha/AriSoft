@@ -42,38 +42,21 @@ class SwarmLoadBalancer {
         ramPerLayerMb: Long,
         allNodes: List<PeerCapability>
     ): DistributedExecutionPlan {
-        val eligibleNodes = allNodes.filter { node ->
-            node.status != NodeStatus.OFFLINE &&
-                node.status != NodeStatus.OVERHEATING &&
-                node.availableRamMb >= ramPerLayerMb * 2
+        require(totalLayers > 0 && hiddenDim > 0 && ramPerLayerMb > 0)
+        val activeNodes = allNodes.distinctBy { it.nodeId }.filter { node ->
+            node.status == NodeStatus.IDLE && node.availableRamMb >= ramPerLayerMb
         }.sortedByDescending { it.computeScore() }
-
-        val activeNodes = if (eligibleNodes.isEmpty()) {
-            listOf(allNodes.first())
-        } else {
-            eligibleNodes
-        }
-
-        val scores = activeNodes.map { it.computeScore().coerceAtLeast(0.05) }
-        val totalScore = scores.sum().coerceAtLeast(0.01)
+        val capacities = activeNodes.map { (it.availableRamMb / ramPerLayerMb).coerceAtMost(totalLayers.toLong()).toInt() }
+        require(capacities.sumOf { it.toLong() } >= totalLayers.toLong()) { "RAM declarată insuficientă pentru plan" }
+        val scores = activeNodes.map { it.computeScore().coerceAtLeast(0.01) }
+        val totalScore = scores.sum()
         val weights = scores.map { it / totalScore }
-
-        val rawLayerCounts = weights.mapIndexed { idx, w ->
-            val maxByRam = (activeNodes[idx].availableRamMb / ramPerLayerMb.coerceAtLeast(1L)).toInt()
-            val ideal = (w * totalLayers).roundToInt().coerceAtLeast(1)
-            ideal.coerceAtMost(max(1, maxByRam))
-        }.toMutableList()
-
-        var currentSum = rawLayerCounts.sum()
-        while (currentSum != totalLayers) {
-            if (currentSum < totalLayers) {
-                rawLayerCounts[0] += 1
-                currentSum += 1
-            } else {
-                val idxToReduce = rawLayerCounts.indexOfLast { it > 1 }.takeIf { it >= 0 } ?: 0
-                rawLayerCounts[idxToReduce] -= 1
-                currentSum -= 1
-            }
+        val rawLayerCounts = MutableList(activeNodes.size) { 0 }
+        repeat(totalLayers) {
+            val idx = activeNodes.indices.filter { rawLayerCounts[it] < capacities[it] }
+                .maxByOrNull { weights[it] / (rawLayerCounts[it] + 1) }
+                ?: error("Capacitate insuficientă")
+            rawLayerCounts[idx]++
         }
 
         val stages = mutableListOf<LayerAssignment>()
@@ -91,7 +74,7 @@ class SwarmLoadBalancer {
                         port = node.port,
                         startLayer = start,
                         endLayer = end,
-                        normalizedWeight = weights[idx],
+                        normalizedWeight = count.toDouble() / totalLayers,
                         estimatedVramMb = count * ramPerLayerMb
                     )
                 )
