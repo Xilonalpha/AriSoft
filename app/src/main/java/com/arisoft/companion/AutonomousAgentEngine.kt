@@ -157,18 +157,13 @@ class AutonomousAgentEngine(
                     finalResult = "Planner unavailable: ${it.message}. No scripted fallback executed.")
             }
 
-            val thought = rawDecision.substringAfter("THOUGHT:", "")
-                .substringBefore("ACTION:").trim()
-                .ifBlank { "Execut pasul $stepNum pentru îndeplinirea obiectivului: $goal" }
-
-            val action = rawDecision.substringAfter("ACTION:", "THINK")
-                .substringBefore("ACTION_INPUT:")
-                .lines().firstOrNull()?.trim()?.uppercase() ?: "THINK"
-
-            val actionInput = rawDecision.substringAfter("ACTION_INPUT:", "").trim()
+            val parsed = AgentDecisionParser.parse(rawDecision)
+            val thought = parsed?.summary ?: "Malformed planner response"
+            val action = parsed?.action ?: "INVALID"
+            val actionInput = parsed?.input.orEmpty()
 
             val readOnlyActions = setOf("SEARCH", "WEB_FETCH", "DEVICE_TELEMETRY", "SCREEN_VISION", "VLM_ANALYZE", "UI_OBSERVE")
-            val validActions = setOf("PLAN", "SEARCH", "WEB_FETCH", "EXECUTE_CODE", "CODE", "SHELL_EXEC", "DEVICE_COMMAND", "DEVICE_TELEMETRY", "SCREEN_VISION", "UI_OBSERVE", "UI_FILL", "UI_CLICK", "WHATSAPP_SEND", "YOUTUBE_PLAY", "GAME_AUTOPILOT", "OPEN_APP", "OPEN_URL", "SYSTEM_SETTINGS", "GENERATE_IMAGE", "GENERATE_VIDEO", "GENERATE_MUSIC", "FILE_WRITE", "CLIPBOARD_WRITE", "MEMORIZE", "COMPLETE")
+            val validActions = setOf("PLAN", "SEARCH", "WEB_FETCH", "EXECUTE_CODE", "CODE", "SHELL_EXEC", "DEVICE_COMMAND", "DEVICE_TELEMETRY", "SCREEN_VISION", "VLM_ANALYZE", "UI_OBSERVE", "UI_FILL", "UI_CLICK", "WHATSAPP_SEND", "YOUTUBE_PLAY", "GAME_AUTOPILOT", "OPEN_APP", "OPEN_URL", "SYSTEM_SETTINGS", "GENERATE_IMAGE", "GENERATE_VIDEO", "GENERATE_MUSIC", "FILE_WRITE", "CLIPBOARD_WRITE", "MEMORIZE", "COMPLETE")
             if (action !in validActions || (actionInput.isBlank() && action !in setOf("DEVICE_TELEMETRY", "SCREEN_VISION", "UI_OBSERVE")) || (missionPlan == "No plan yet" && action != "PLAN") || (action != "COMPLETE" && action !in readOnlyActions && !attempted.add(action to actionInput))) {
                 val reason = "Rejected invalid, empty or repeated action: $action. Choose a different valid action."
                 scratchpad.appendLine(reason)
