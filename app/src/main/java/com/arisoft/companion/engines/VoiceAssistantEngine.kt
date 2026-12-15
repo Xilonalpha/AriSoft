@@ -316,6 +316,7 @@ class VoiceAssistantEngine(
 
     private val recognitionListener = object : RecognitionListener {
         override fun onReadyForSpeech(params: Bundle?) {
+            _detectedLanguage.value = null
             if (!isEnabled || isPausedForTtsSpeaking) return
             isListeningSessionActive = true
         }
@@ -399,10 +400,14 @@ class VoiceAssistantEngine(
         }
 
         override fun onLanguageDetection(results: Bundle) {
-            if (android.os.Build.VERSION.SDK_INT < 34 || !isEnabled || isPausedForTtsSpeaking) return
+            if (android.os.Build.VERSION.SDK_INT < 34 || !isEnabled || isPausedForTtsSpeaking || !automaticLanguageDetection || speechLanguageTag != null) return
             val confidence = results.getInt(SpeechRecognizer.LANGUAGE_DETECTION_CONFIDENCE_LEVEL, 0)
             if (confidence >= SpeechRecognizer.LANGUAGE_DETECTION_CONFIDENCE_LEVEL_CONFIDENT) {
-                _detectedLanguage.value = results.getString(SpeechRecognizer.DETECTED_LANGUAGE)
+                val tag = results.getString(SpeechRecognizer.DETECTED_LANGUAGE) ?: return
+                val locale = Locale.forLanguageTag(tag)
+                if (locale.language.isNotBlank() && locale.language != "und") {
+                    _detectedLanguage.value = locale.toLanguageTag()
+                }
             }
         }
         override fun onEvent(eventType: Int, params: Bundle?) {}
