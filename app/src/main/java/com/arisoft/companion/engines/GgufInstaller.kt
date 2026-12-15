@@ -15,11 +15,7 @@ import java.util.concurrent.TimeUnit
 internal class GgufInstaller(private val context: Context) {
     private val http = OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build()
     suspend fun obtain(id: String, download: Boolean, progress: (String) -> Unit): File = withContext(Dispatchers.IO) {
-        val (repo, name) = when (id) {
-            "SmolLM2-360M-Instruct-Q4_K_M-GGUF" -> "bartowski/SmolLM2-360M-Instruct-GGUF" to "SmolLM2-360M-Instruct-Q4_K_M.gguf"
-            "Qwen2.5-1.5B-Instruct-Q4_K_M-GGUF" -> "Qwen/Qwen2.5-1.5B-Instruct-GGUF" to "qwen2.5-1.5b-instruct-q4_k_m.gguf"
-            else -> error("Model necunoscut")
-        }
+        val (repo, name) = modelSource(id)
         val dir = File(context.filesDir, "gguf").apply { mkdirs() }
         val file = File(dir, name)
         val proof = File(dir, "$name.sha256")
@@ -86,6 +82,19 @@ internal class GgufInstaller(private val context: Context) {
             // Preserve incomplete downloads for a later retry.
             throw e
         }
+    }
+    private fun modelSource(id: String): Pair<String, String> = when (id) {
+            "SmolLM2-360M-Instruct-Q4_K_M-GGUF" -> "bartowski/SmolLM2-360M-Instruct-GGUF" to "SmolLM2-360M-Instruct-Q4_K_M.gguf"
+            "Qwen2.5-1.5B-Instruct-Q4_K_M-GGUF" -> "Qwen/Qwen2.5-1.5B-Instruct-GGUF" to "qwen2.5-1.5b-instruct-q4_k_m.gguf"
+            else -> error("Model necunoscut")
+        }
+    suspend fun installedSize(id: String): Long? = withContext(Dispatchers.IO) {
+        val name = modelSource(id).second
+        val file = File(context.filesDir, "gguf/$name")
+        val proof = File(context.filesDir, "gguf/$name.sha256")
+        if (!file.isFile || !proof.isFile) return@withContext null
+        val expected = proof.readText().trim()
+        if (!expected.matches(Regex("[0-9a-f]{64}")) || !hasGgufMagic(file) || digest(file) != expected) null else file.length()
     }
     private fun hasGgufMagic(file: File): Boolean = file.inputStream().use { input ->
         byteArrayOf(71, 71, 85, 70).all { input.read() == it.toInt() }
