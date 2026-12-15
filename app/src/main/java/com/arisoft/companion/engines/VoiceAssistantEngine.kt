@@ -47,18 +47,18 @@ class VoiceAssistantEngine(
     private val mainHandler = Handler(Looper.getMainLooper())
     private var speechRecognizer: SpeechRecognizer? = null
     private val voicePreferences = context.getSharedPreferences("arisoft_voice_preferences", Context.MODE_PRIVATE)
-    var neuralBargeInEnabled = voicePreferences.getBoolean("neural_barge_in", true)
+    var neuralBargeInEnabled: Boolean
+        get() = voicePreferences.getBoolean("neural_barge_in", true)
         set(value) {
-            field = value
             voicePreferences.edit().putBoolean("neural_barge_in", value).apply()
             if (!value) mainHandler.post { bargeIn.disarm() }
         }
-    var speechLanguageTag: String? = voicePreferences.getString("speech_language", null)
+    var speechLanguageTag: String?
+        get() = voicePreferences.getString("speech_language", null)
         set(value) {
             val normalized = value?.trim()?.takeIf { it.isNotEmpty() }?.let { Locale.forLanguageTag(it) }
             require(normalized == null || (normalized.language.isNotBlank() && normalized.language != "und"))
-            field = normalized?.toLanguageTag()
-            voicePreferences.edit().putString("speech_language", field).apply()
+            voicePreferences.edit().putString("speech_language", normalized?.toLanguageTag()).apply()
         }
     var automaticLanguageDetection: Boolean = voicePreferences.getBoolean("auto_language", true)
         set(value) {
