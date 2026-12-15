@@ -22,6 +22,10 @@ class AgentMissionService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == "STOP_MISSION") {
+            mission?.cancel()
+            return START_NOT_STICKY
+        }
         if (mission?.isActive == true) return START_NOT_STICKY
         val goal = intent?.getStringExtra("goal")?.trim().orEmpty()
         if (goal.isBlank()) { stopSelf(startId); return START_NOT_STICKY }
@@ -40,31 +44,44 @@ class AgentMissionService : Service() {
                 offline.generateOffline(prompt = prompt, systemPrompt = system)
             }
             var task = AgentTask(goal = goal, status = TaskStatus.THINKING)
-            try {
+            suspend fun checkpoint() {
                 repo.saveAgentTask(task)
                 _checkpoint.value = task
-                val result = engine.executeTask(goal = goal, memories = emptyList(),
-                    systemPrompt = "Execute the user mission and report observed results accurately.",
+            }
+            try {
+                if (goal.equals("/resume", true)) {
+                    val prior = repo.loadAgentTasks().firstOrNull { it.status != TaskStatus.COMPLETED }
+                        ?: error("No interrupted mission")
+                    task = prior.copy(status = TaskStatus.THINKING, finalResult = "")
+                }
+                checkpoint()
+                val result = engine.executeTask(goal = task.goal, previousSteps = task.steps, memories = emptyList(),
+                    preferClaude = intent?.getBooleanExtra("claude", false) == true,
+                    preferLocalLlm = intent?.getBooleanExtra("local", false) == true,
+                    systemPrompt = intent?.getStringExtra("system") ?: "Execute the user mission and report observed results accurately.",
+                    mediaEngine = MediaGenerationEngine(mistral, cacheDir, application),
                     codeEngine = CodeCompilerEngine(mistral, anthropic, cacheDir),
                     osEngine = OsOrchestratorEngine(application),
                     onStepUpdate = { step ->
                         task = task.copy(steps = task.steps + step, status = TaskStatus.EXECUTING)
-                        repo.saveAgentTask(task)
+                        checkpoint()
                     }, onMemoryCreated = {})
                 task = result.copy(id = task.id, createdAt = task.createdAt)
-                repo.saveAgentTask(task)
+                checkpoint()
             } catch (e: CancellationException) {
                 withContext(NonCancellable) {
-                    repo.saveAgentTask(task.copy(status = TaskStatus.FAILED, finalResult = "Mission interrupted; prior effects may persist."))
+                    task = task.copy(status = TaskStatus.FAILED, finalResult = "Mission interrupted; prior effects may persist.")
+                    checkpoint()
                 }
                 throw e
             } catch (e: Exception) {
-                repo.saveAgentTask(task.copy(status = TaskStatus.FAILED, finalResult = "Mission failed: ${e.message}"))
+                task = task.copy(status = TaskStatus.FAILED, finalResult = "Mission failed: ${e.message}")
+                checkpoint()
             } finally {
                 _active.value = false
                 offline.release()
                 stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf(startId)
+                stopSelf()
             }
         }
         return START_NOT_STICKY
