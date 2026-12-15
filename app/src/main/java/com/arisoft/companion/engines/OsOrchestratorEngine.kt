@@ -639,6 +639,7 @@ class OsOrchestratorEngine(private val context: Context) {
 
     fun manualMoveLane(delta: Int) {
         val cur = _liveGameState.value
+        if (cur.externalAppLaunched) return
         val nextLane = (cur.playerLane + delta).coerceIn(0, 2)
         _liveGameState.value = cur.copy(
             playerLane = nextLane,
@@ -648,6 +649,7 @@ class OsOrchestratorEngine(private val context: Context) {
 
     fun manualJumpOrAttack() {
         val cur = _liveGameState.value
+        if (cur.externalAppLaunched) return
         _liveGameState.value = cur.copy(
             isJumping = true,
             score = cur.score + 35,
@@ -728,7 +730,7 @@ class OsOrchestratorEngine(private val context: Context) {
         val displayTitle = when {
             matchedApp != null -> matchedApp.appName
             cleanTarget.isNotBlank() -> cleanTarget.replaceFirstChar { it.uppercase() }
-            else -> "AriSoft Cyber Runner & AI Arena"
+            else -> "AriSoft Arena (simulare locală)"
         }
 
         var externalLaunched = false
@@ -741,6 +743,18 @@ class OsOrchestratorEngine(private val context: Context) {
             externalLaunched = launchApp(cleanTarget)
         }
 
+        if (cleanTarget.isNotBlank() && !externalLaunched) {
+            _isGameBotRunning.value = false
+            _liveGameState.value = _liveGameState.value.copy(isRunning = false)
+            _gameBotStatus.value = "Jocul solicitat nu a fost lansat"
+            return "Jocul solicitat nu a fost lansat. Nu se pornește o simulare în locul lui."
+        }
+        if (externalLaunched && AriSoftAccessibilityService.instance == null) {
+            _isGameBotRunning.value = false
+            _liveGameState.value = _liveGameState.value.copy(isRunning = false)
+            _gameBotStatus.value = "Serviciu de accesibilitate indisponibil"
+            return "Joc lansat, dar autopilotul necesită serviciul de accesibilitate activ."
+        }
         _activeGameMode.value = resolvedMode
         _targetGameName.value = displayTitle
         _gameBotActionsCount.value = 0
@@ -757,7 +771,7 @@ class OsOrchestratorEngine(private val context: Context) {
             combo = 1,
             level = 1,
             bossHpPercent = 100f,
-            obstacles = listOf(
+            obstacles = if (externalLaunched) emptyList() else listOf(
                 LiveGameObstacle(id = 1, lane = 0, yProgress = 0.15f, isCoin = false),
                 LiveGameObstacle(id = 2, lane = 1, yProgress = 0.38f, isCoin = true),
                 LiveGameObstacle(id = 3, lane = 2, yProgress = 0.62f, isCoin = false)
@@ -790,7 +804,7 @@ class OsOrchestratorEngine(private val context: Context) {
                     if (nextY >= 1.05f) null else obs.copy(yProgress = nextY)
                 }.toMutableList()
 
-                if (movedObstacles.size < 5 && (tickCount % 2 == 0)) {
+                if (!externalLaunched && movedObstacles.size < 5 && (tickCount % 2 == 0)) {
                     val spawnLane = Random.nextInt(0, 3)
                     val isCoin = Random.nextFloat() < 0.42f
                     movedObstacles.add(
@@ -859,9 +873,8 @@ class OsOrchestratorEngine(private val context: Context) {
 
                 // 3. La fiecare 3 tick-uri (~540ms), scanăm ecranul jocului extern (UI Nodes + Pixel Vision)
                 //    pentru a apăsa pe meniul jocului (PLAY/START/BATTLE/CONTINUE) și a juca efectiv!
-                if (tickCount % 3 == 0) {
+                if (externalLaunched && tickCount % 3 == 0) {
                     val step = _gameBotActionsCount.value + 1
-                    _gameBotActionsCount.value = step
                     val acc = AriSoftAccessibilityService.instance
                     val snap = acc?.refreshScreenSnapshot(externalPkg)
                     val activePkg = snap?.activePackage
@@ -871,14 +884,11 @@ class OsOrchestratorEngine(private val context: Context) {
                     // Important: Jocurile Unity/OpenGL pot returna activePkg gol când randează în SurfaceView!
                     // De aceea considerăm jocul extern în prim-plan și atunci când externalLaunched == true
                     // și pachetul activ NU este aplicația AriSoft însăși.
-                    val isExternalGameForeground = (externalLaunched && activePkg != context.packageName) ||
-                        (activePkg.isNotBlank() &&
-                            activePkg != context.packageName &&
-                            !activePkg.contains("systemui", ignoreCase = true) &&
-                            !activePkg.contains("launcher", ignoreCase = true))
+                    val isExternalGameForeground = externalLaunched && activePkg == externalPkg && externalPkg.isNotBlank()
 
                     if (isExternalGameForeground) {
                         if (acc != null) {
+                            _gameBotActionsCount.value = step
                             val extDecision = executeExternalGameVisionStep(
                                 acc = acc,
                                 snap = snap ?: AriSoftAccessibilityService.latestSnapshot.value,
@@ -891,7 +901,7 @@ class OsOrchestratorEngine(private val context: Context) {
                                 onOverrideLane = { newLane = it }
                             )
                             if (extDecision.isNotBlank()) {
-                                decision = extDecision
+                                decision = "Încercare neconfirmată: $extDecision"
                             }
                         } else {
                             // Fallback Shell Input cu orientare reală (Portrait / Landscape)
@@ -951,10 +961,10 @@ class OsOrchestratorEngine(private val context: Context) {
                     }
                 }
 
-                val nextScore = cur.score + addedScore
-                val nextCoins = cur.coins + addedCoins
+                val nextScore = if (externalLaunched) 0 else cur.score + addedScore
+                val nextCoins = if (externalLaunched) 0 else cur.coins + addedCoins
                 val nextLevel = 1 + (nextScore / 1500)
-                val nextBossHp = if (cur.bossHpPercent <= 8f) 100f else (cur.bossHpPercent - 3.5f).coerceAtLeast(5f)
+                val nextBossHp = if (externalLaunched) 100f else if (cur.bossHpPercent <= 8f) 100f else (cur.bossHpPercent - 3.5f).coerceAtLeast(5f)
 
                 _liveGameState.value = cur.copy(
                     isRunning = true,
@@ -968,7 +978,7 @@ class OsOrchestratorEngine(private val context: Context) {
                     obstacles = remainingObstacles,
                     lastAiDecision = decision
                 )
-                _gameBotStatus.value = "🟢 Pas #${_gameBotActionsCount.value} • Scor: $nextScore • $decision"
+                _gameBotStatus.value = if (externalLaunched) "Experimental • Încercări: ${_gameBotActionsCount.value} • Scor real necunoscut" else "Simulare locală • Scor: $nextScore • $decision"
 
                 delay(180)
             }
@@ -980,9 +990,9 @@ class OsOrchestratorEngine(private val context: Context) {
             appendLine("• **Joc Activ:** **$displayTitle** (${resolvedMode.displayName})")
             if (externalLaunched) {
                 appendLine("• **Aplicație Lansată pe Telefon:** `$externalPkg`")
-                appendLine("• **Viziune Meniu Joc (Pixel + UI):** AriSoft scanează ecranul jocului pentru butoanele **PLAY / START / JOACĂ / BATTLE / CONTINUE**, apasă automat pe ele pentru a trece de meniu și execută comenzi reale în joc!")
+                appendLine("• **Viziune Meniu Joc (Pixel + UI):** AriSoft scanează ecranul jocului pentru butoanele **PLAY / START / JOACĂ / BATTLE / CONTINUE**, apasă automat pe ele pentru a trece de meniu și încearcă gesturi experimentale; rezultatele nu sunt confirmate.")
             } else {
-                appendLine("• **Motor Joc Integrat:** Arena Live 60-FPS este activă și AriSoft joacă autonom chiar acum!")
+                appendLine("• **Motor Joc Integrat:** Simulare locală: scorurile și obstacolele nu provin dintr-un joc extern.")
             }
             if (accConnected) {
                 appendLine("• **Serviciu Viziune & Gesturi:** 🟢 **ACTIV** (`takeScreenshot` Pixel Vision + `dispatchGesture` calibrate pentru jocuri Unity/OpenGL)")
@@ -1586,10 +1596,14 @@ class OsOrchestratorEngine(private val context: Context) {
         gameBotJob = null
         _liveGameState.value = cur.copy(
             isRunning = false,
-            lastAiDecision = "Oprit • Scor final: ${cur.score} pct (${cur.coins} monede)"
+            lastAiDecision = if (cur.externalAppLaunched) "Oprit • Scor real necunoscut" else "Simulare oprită • Scor: ${cur.score}"
         )
-        _gameBotStatus.value = "Oprit (Scor: ${cur.score} pct • $total mutări în $game)"
-        return "🛑 **[AriSoft Game Bot]** Autopilotul pentru **$game** s-a oprit. Scor obținut de AriSoft: **${cur.score} puncte** (${cur.coins} monede, $total mutări AI)."
+        if (cur.externalAppLaunched) {
+            _gameBotStatus.value = "Oprit • $total încercări neconfirmate"
+            return "Autopilot oprit pentru $game. Scor real necunoscut; $total încercări de control."
+        }
+        _gameBotStatus.value = "Simulare oprită (Scor: ${cur.score} pct • $total mutări în $game)"
+        return "🛑 **[AriSoft Game Bot]** Autopilotul pentru **$game** s-a oprit. Scor simulat: **${cur.score} puncte** (${cur.coins} monede, $total mutări AI)."
     }
 
     private fun dispatchAutonomousTap(acc: AriSoftAccessibilityService?, x: Float, y: Float, durationMs: Long = 105L) {
