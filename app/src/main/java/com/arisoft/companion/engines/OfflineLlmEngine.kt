@@ -31,7 +31,10 @@ class OfflineLlmEngine(private val context: Context) {
         @Volatile private var sharedInstance: OfflineLlmEngine? = null
         fun shared(context: Context): OfflineLlmEngine = synchronized(this) {
             sharedInstance?.takeUnless { it.closed }
-                ?: OfflineLlmEngine(context.applicationContext).also { sharedInstance = it }
+                ?: OfflineLlmEngine(context.applicationContext).also {
+                    sharedInstance = it
+                    it.registerMemoryPressureHandler()
+                }
         }
 
         val AVAILABLE_MODELS = listOf(
@@ -226,6 +229,37 @@ class OfflineLlmEngine(private val context: Context) {
     // Native llama backends are process-wide; serialize operations across engine owners.
     private object NativeRuntimeGate { val lock = Mutex() }
     private val lock = NativeRuntimeGate.lock
+    private val foregroundRequests = java.util.concurrent.atomic.AtomicInteger(0)
+    private fun registerMemoryPressureHandler() {
+        context.registerComponentCallbacks(object : android.content.ComponentCallbacks2 {
+            override fun onConfigurationChanged(newConfig: android.content.res.Configuration) = Unit
+            override fun onLowMemory() { trimIdleRuntime() }
+            override fun onTrimMemory(level: Int) {
+                if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) trimIdleRuntime()
+            }
+        })
+    }
+
+    private fun trimIdleRuntime() {
+        scope.launch {
+            if (foregroundRequests.get() != 0 || !lock.tryLock()) return@launch
+            try {
+                if (foregroundRequests.get() != 0) return@launch
+                val previous = engine
+                engine = null
+                loadedId = null
+                _isLoaded.value = false
+                _tokensPerSecond.value = 0f
+                previous?.free()
+                _loadProgress.value = "Model released under memory pressure"
+            } finally { lock.unlock() }
+        }
+    }
+
+    suspend fun generateForAgent(prompt: String, systemPrompt: String): Result<String> {
+        while (foregroundRequests.get() > 0) delay(50)
+        return generateOffline(prompt = prompt, systemPrompt = systemPrompt, background = true)
+    }
     private var engine: LlamaEngine? = null
     private var loadedContext = 2048
     @Volatile private var loadedId: String? = null
@@ -299,9 +333,11 @@ class OfflineLlmEngine(private val context: Context) {
         conversationHistory: List<Message> = emptyList(),
         memories: List<MemoryEntry> = emptyList(),
         deviceTelemetry: String = "",
-        webContext: String = ""
+        webContext: String = "",
+        background: Boolean = false
     ): Result<String> = withContext(Dispatchers.IO) {
-        lock.withLock {
+        if (!background) foregroundRequests.incrementAndGet()
+        try { lock.withLock {
             try {
                 _tokensPerSecond.value = 0f
                 require(prompt.isNotBlank()) { "Prompt gol" }
@@ -361,6 +397,7 @@ class OfflineLlmEngine(private val context: Context) {
             catch (e: Exception) { Result.failure(e) }
             catch (e: LinkageError) { Result.failure(e) }
         }
+        } finally { if (!background) foregroundRequests.decrementAndGet() }
     }
     suspend fun unloadModel() = withContext(Dispatchers.IO) {
         lock.withLock {
