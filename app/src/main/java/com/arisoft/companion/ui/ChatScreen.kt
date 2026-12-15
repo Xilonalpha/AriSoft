@@ -259,7 +259,7 @@ fun WelcomePlaceholder(state: AriSoftUiState, onIntent: (AriSoftIntent) -> Unit)
         Text("Bun venit în AriSoft v2.0", style = MaterialTheme.typography.headlineMedium)
         Spacer(Modifier.height(4.dp))
         Text(
-            "Companion AI cu 11 module active • ${state.selectedEngine.displayName}",
+            "Companion AI cu 11 module active • ${state.selectedEngine.configuredModelId()}",
             color = AriSoftTextSecondary,
             fontSize = 12.sp
         )
@@ -341,7 +341,7 @@ fun TypingIndicator(engine: AiEngine) {
         )
         Spacer(Modifier.width(10.dp))
         Text(
-            "${engine.displayName} procesează...",
+            "${engine.configuredModelId()} procesează...",
             color = AriSoftTextSecondary,
             fontSize = 12.sp
         )
