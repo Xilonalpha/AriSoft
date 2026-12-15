@@ -79,7 +79,7 @@ fun SettingsScreen(state: AriSoftUiState, onIntent: (AriSoftIntent) -> Unit) {
             }
 
             ApiKeyField("Anthropic API Key (Claude)", anthropicKey, showKeys) { anthropicKey = it }
-            ApiKeyField("Mistral API Key (Mistral Large)", mistralKey, showKeys) { mistralKey = it }
+            ApiKeyField("Mistral API Key", mistralKey, showKeys) { mistralKey = it }
             ApiKeyField("JDoodle Client ID (Compilator 20+ limbaje)", jdoodleId, showKeys) { jdoodleId = it }
             ApiKeyField("JDoodle Client Secret", jdoodleSecret, showKeys) { jdoodleSecret = it }
             ApiKeyField("ElevenLabs API Key (Voce TTS ultra-realistă)", elevenLabsKey, showKeys) { elevenLabsKey = it }
@@ -129,7 +129,7 @@ fun SettingsScreen(state: AriSoftUiState, onIntent: (AriSoftIntent) -> Unit) {
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(engine.displayName, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                        Text(engine.modelId, color = AriSoftTextMuted, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                        Text(engine.configuredModelId(), color = AriSoftTextMuted, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
                     }
                 }
             }
