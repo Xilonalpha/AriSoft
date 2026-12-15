@@ -92,6 +92,7 @@ object HybridFreeAi {
         val user = messages.lastOrNull { it.role == MessageRole.USER }
         if (user == null || user.imageBase64 != null || user.content.isBlank())
             return@withContext Result.failure(IllegalArgumentException("Ruta gratuită acceptă momentan doar text."))
+        if (user.content.length > 12000) return@withContext Result.failure(IllegalArgumentException("Mesajul depășește limita cloud de 12000 caractere"))
         val diagnostics = mutableListOf<String>()
         var attempts = 0
         for (provider in providers.sortedBy { p -> latency.filterKeys { it.startsWith(p.name + "/") }.values.minOrNull() ?: 15_000L }) {
@@ -121,9 +122,10 @@ object HybridFreeAi {
                         var remaining = 12000
                         val bounded = history.asReversed().mapNotNull { msg ->
                             if (remaining <= 0) null else {
-                                val content = msg.content.takeLast(remaining)
-                                remaining -= content.length
-                                msg.role to content
+                                if (msg.content.length > remaining) null else {
+                                    remaining -= msg.content.length
+                                    msg.role to msg.content
+                                }
                             }
                         }.asReversed()
                         bounded.forEach { (role, content) ->
