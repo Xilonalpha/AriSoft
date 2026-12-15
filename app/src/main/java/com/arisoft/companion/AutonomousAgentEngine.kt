@@ -355,7 +355,7 @@ class AutonomousAgentEngine(
                 "CLIPBOARD_WRITE" -> {
                     if (osEngine != null) {
                         osEngine.writeClipboard("AriSoft Agent", actionInput)
-                        "Textul a fost copiat în Clipboard-ul telefonului (${actionInput.length} caractere)."
+                        "Solicitare de copiere în Clipboard-ul telefonului (${actionInput.length} caractere)."
                     } else {
                         "Clipboard indisponibil."
                     }
@@ -371,11 +371,11 @@ class AutonomousAgentEngine(
                         importance = 0.9f
                     )
                     onMemoryCreated(mem)
-                    "Salvat în memoria persistentă DataStore: $key = $value"
+                    "Solicitare de salvare în memorie (persistență neconfirmată): $key = $value"
                 }
 
-                "COMPLETE" -> "Obiectiv îndeplinit integral."
-                else -> "Pas de analiză și corelare finalizat."
+                "COMPLETE" -> "Agentul a solicitat finalizarea; obiectivul nu este verificat independent."
+                else -> "Acțiune necunoscută sau neimplementată: $action"
             }
 
             val elapsed = (System.currentTimeMillis() - stepStart).coerceAtLeast(15L)
