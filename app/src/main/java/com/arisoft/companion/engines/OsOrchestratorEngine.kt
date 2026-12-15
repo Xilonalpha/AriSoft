@@ -1637,6 +1637,34 @@ class OsOrchestratorEngine(private val context: Context) {
             ?: "UI_FILL_FAILED: accessibility unavailable"
     }
 
+    suspend fun captureAgentOwnScreen(): String? = withContext(Dispatchers.Main) {
+        val service = AriSoftAccessibilityService.instance ?: return@withContext null
+        if (service.refreshScreenSnapshot().activePackage != context.packageName) return@withContext null
+        // Fresh accessibility screenshot, not cached game/media projection frames.
+        if (android.os.Build.VERSION.SDK_INT < 30) return@withContext null
+        val result = kotlinx.coroutines.CompletableDeferred<String?>()
+        service.takeScreenshot(android.view.Display.DEFAULT_DISPLAY, context.mainExecutor,
+            object : android.accessibilityservice.AccessibilityService.TakeScreenshotCallback {
+                override fun onFailure(errorCode: Int) { result.complete(null) }
+                override fun onSuccess(screenshot: android.accessibilityservice.AccessibilityService.ScreenshotResult) {
+                    val buffer = screenshot.hardwareBuffer
+                    try {
+                        if (service.refreshScreenSnapshot().activePackage != context.packageName) { result.complete(null); return }
+                        val hardware = android.graphics.Bitmap.wrapHardwareBuffer(buffer, screenshot.colorSpace)
+                        val bitmap = hardware?.copy(android.graphics.Bitmap.Config.ARGB_8888, false)
+                        hardware?.recycle()
+                        if (bitmap == null) { result.complete(null); return }
+                        try {
+                            val stream = java.io.ByteArrayOutputStream()
+                            bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 70, stream)
+                            result.complete(android.util.Base64.encodeToString(stream.toByteArray(), android.util.Base64.NO_WRAP))
+                        } finally { bitmap.recycle() }
+                    } catch (_: Exception) { result.complete(null) } finally { buffer.close() }
+                }
+            })
+        kotlinx.coroutines.withTimeoutOrNull(4000) { result.await() }
+    }
+
     suspend fun observeAgentUi(): String = withContext(Dispatchers.Main) {
         val service = AriSoftAccessibilityService.instance ?: return@withContext "UI_OBSERVE_FAILED: accessibility unavailable"
         val snap = service.refreshScreenSnapshot()
