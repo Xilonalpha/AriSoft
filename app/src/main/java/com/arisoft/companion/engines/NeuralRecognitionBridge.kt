@@ -7,11 +7,14 @@ internal class NeuralRecognitionBridge(
     private val languageTag: String = java.util.Locale.getDefault().toLanguageTag()
 ) : AutoCloseable {
     private var active: PcmRecognitionSession? = null
+    private var samplesSeen = 0
+    private val maxSamples = 16000 * 30
 
     fun onPreRoll(samples: ShortArray) {
         close()
         val session = PcmRecognitionSession(factory())
         active = session
+        samplesSeen = samples.size
         try {
             session.start(samples, languageTag)
         } catch (error: Exception) {
@@ -21,7 +24,10 @@ internal class NeuralRecognitionBridge(
     }
 
     fun onLiveFrame(frame: ShortArray) {
-        active?.acceptLiveFrame(frame)
+        val session = active ?: return
+        session.acceptLiveFrame(frame)
+        samplesSeen += frame.size
+        if (samplesSeen >= maxSamples) onSpeechEvent(SpeechActivityGate.Event.END)
     }
 
     fun onSpeechEvent(event: SpeechActivityGate.Event) {
