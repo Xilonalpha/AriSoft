@@ -46,6 +46,22 @@ jobs:
           for apk in app/build/outputs/apk/debug/*.apk; do
             unzip -p "$apk" assets/models/silero_vad.onnx | cmp - app/src/main/assets/models/silero_vad.onnx
           done
+      - name: Verify native runtime packaging
+        run: |
+          python3 - <<'PY'
+          import glob, zipfile
+          apks = glob.glob("app/build/outputs/apk/debug/*.apk")
+          assert apks, "No APK generated"
+          for apk in apks:
+              with zipfile.ZipFile(apk) as z:
+                  names = z.namelist()
+                  base = "lib/arm64-v8a/"
+                  for lib in ("libonnxruntime.so", "libonnxruntime4j_jni.so", "libsherpa-onnx-jni.so"):
+                      path = base + lib
+                      assert names.count(path) == 1, f"{apk}: missing or duplicate {path}"
+                      assert z.read(path)[:4] == b"\\x7fELF", f"Invalid ELF: {path}"
+                  print("Native packaging verified:", apk)
+          PY
       - uses: actions/upload-artifact@v4
         with:
           name: AriSoft-debug
