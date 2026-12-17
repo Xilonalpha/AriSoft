@@ -69,7 +69,10 @@ class VoiceAssistantEngine(
     private val _detectedLanguage = MutableStateFlow<String?>(null)
     val detectedLanguage: StateFlow<String?> = _detectedLanguage.asStateFlow()
     private val bargeIn = BargeInController(context, onInterrupted = {
-        if (isEnabled && isPausedForTtsSpeaking) onBargeIn()
+        if (isEnabled && isPausedForTtsSpeaking) {
+            onBargeIn()
+            if (isPausedForTtsSpeaking) triggerImmediateCommandListening()
+        }
     }, onFailure = { error ->
         _statusNote.value = "Barge-in indisponibil: ${error.message}"
         if (isEnabled) triggerImmediateCommandListening()
