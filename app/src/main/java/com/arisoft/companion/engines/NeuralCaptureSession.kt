@@ -75,6 +75,8 @@ internal class NeuralCaptureSession(
                 }
             } catch (e: Exception) {
                 if (running.get()) onFailure(e)
+            } catch (e: LinkageError) {
+                if (running.get()) onFailure(IllegalStateException("Native voice runtime unavailable", e))
             } finally {
                 running.set(false)
                 onClosed()
