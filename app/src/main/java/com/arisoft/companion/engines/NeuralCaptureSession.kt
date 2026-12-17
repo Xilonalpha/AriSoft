@@ -13,7 +13,8 @@ internal class NeuralCaptureSession(
     private val requireEchoCancellation: Boolean = false,
     private val onClosed: () -> Unit = {},
     private val onSpeechPreRoll: ((ShortArray) -> Unit)? = null,
-    private val onLiveSpeechFrame: ((ShortArray) -> Unit)? = null
+    private val onLiveSpeechFrame: ((ShortArray) -> Unit)? = null,
+    private val onPrepare: () -> Unit = {}
 ) : AutoCloseable {
     private val app = context.applicationContext
     private val running = AtomicBoolean(false)
@@ -27,6 +28,8 @@ internal class NeuralCaptureSession(
         running.set(true)
         Thread({
             try {
+                if (running.get()) onPrepare()
+                if (!running.get()) return@Thread
                 val model = File.createTempFile("silero-", ".onnx", app.cacheDir)
                 try {
                     app.assets.open("models/silero_vad.onnx").use { input ->
