@@ -159,19 +159,23 @@ val sherpaVendor by configurations.creating {
 dependencies {
   add(sherpaVendor.name, "com.github.k2-fsa:sherpa-onnx:v1.12.38@aar")
 }
-val prepareSherpaAar by tasks.registering {
-  inputs.files(sherpaVendor)
-  val output = layout.buildDirectory.file("vendor/sherpa-runtime-free.aar")
-  outputs.file(output)
-  doLast {
-    val source = sherpaVendor.singleFile
-    val target = output.get().asFile
+abstract class PrepareSherpaAar : DefaultTask() {
+  @get:InputFiles
+  @get:PathSensitive(PathSensitivity.NONE)
+  abstract val vendorFiles: ConfigurableFileCollection
+  @get:OutputFile
+  abstract val outputAar: RegularFileProperty
+
+  @TaskAction
+  fun sanitize() {
+    val source = vendorFiles.singleFile
+    val target = outputAar.get().asFile
     target.parentFile.mkdirs()
     ZipFile(source).use { zip ->
       ZipOutputStream(target.outputStream().buffered()).use { out ->
         var removed = 0
         for (entry in zip.entries()) {
-          if (entry.name.matches(Regex("jni/[^/]+/libonnxruntime\\.so"))) {
+          if (entry.name.matches(Regex("jni/[^/]+/libonnxruntime[.]so"))) {
             removed++
             continue
           }
@@ -183,5 +187,9 @@ val prepareSherpaAar by tasks.registering {
       }
     }
   }
+}
+val prepareSherpaAar by tasks.registering(PrepareSherpaAar::class) {
+  vendorFiles.from(sherpaVendor)
+  outputAar.set(layout.buildDirectory.file("vendor/sherpa-runtime-free.aar"))
 }
 tasks.named("preBuild").configure { dependsOn(prepareSherpaAar) }
