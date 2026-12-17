@@ -1,3 +1,6 @@
+import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
+import java.util.zip.ZipEntry
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
 
 plugins {
@@ -86,7 +89,8 @@ googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.W
 // This makes it easy to add them back in the future if needed.
 dependencies {
   implementation(project(":llama-kt"))
-  implementation("com.github.k2-fsa:sherpa-onnx:v1.12.38")
+  implementation(files(layout.buildDirectory.file("vendor/sherpa-runtime-free.aar")).builtBy("prepareSherpaAar"))
+  // Sherpa AAR is sanitized by prepareSherpaAar; Microsoft ORT owns libonnxruntime.so.
   implementation("com.microsoft.onnxruntime:onnxruntime-android:1.32.0")
   implementation(platform(libs.androidx.compose.bom))
   // implementation(platform(libs.firebase.bom))
@@ -148,3 +152,36 @@ dependencies {
   // "ksp"(libs.androidx.room.compiler)
   // "ksp"(libs.moshi.kotlin.codegen)
 }
+
+val sherpaVendor by configurations.creating {
+  isTransitive = false
+}
+dependencies {
+  add(sherpaVendor.name, "com.github.k2-fsa:sherpa-onnx:v1.12.38@aar")
+}
+val prepareSherpaAar by tasks.registering {
+  inputs.files(sherpaVendor)
+  val output = layout.buildDirectory.file("vendor/sherpa-runtime-free.aar")
+  outputs.file(output)
+  doLast {
+    val source = sherpaVendor.singleFile
+    val target = output.get().asFile
+    target.parentFile.mkdirs()
+    ZipFile(source).use { zip ->
+      ZipOutputStream(target.outputStream().buffered()).use { out ->
+        var removed = 0
+        for (entry in zip.entries()) {
+          if (entry.name.matches(Regex("jni/[^/]+/libonnxruntime\\.so"))) {
+            removed++
+            continue
+          }
+          out.putNextEntry(ZipEntry(entry.name))
+          if (!entry.isDirectory) zip.getInputStream(entry).use { it.copyTo(out) }
+          out.closeEntry()
+        }
+        check(removed > 0) { "Expected bundled ONNX Runtime not found in Sherpa AAR" }
+      }
+    }
+  }
+}
+tasks.named("preBuild").configure { dependsOn(prepareSherpaAar) }
