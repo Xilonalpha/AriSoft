@@ -22,12 +22,12 @@ internal object JarvisCommunication {
         return null
     }
 
-    fun localMusic(context: Context, input: String): String? {
+    suspend fun localMusic(context: Context, input: String): String? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         val q = input.trim()
-        val m = Regex("""^(?:pune|redă|reda|pornește|porneste|play|riproduci) (.+?) (?:de pe telefon|din telefon|offline|from my phone|dal telefono)$""", RegexOption.IGNORE_CASE).matchEntire(q) ?: return null
+        val m = Regex("""^(?:pune|redă|reda|pornește|porneste|play|riproduci) (.+?) (?:de pe telefon|din telefon|offline|from my phone|dal telefono)$""", RegexOption.IGNORE_CASE).matchEntire(q) ?: return@withContext null
         val target = m.groupValues[1].trim().replace(Regex("^(melodia|piesa|song|la canzone) ", RegexOption.IGNORE_CASE), "").lowercase(Locale.ROOT)
         val any = target in setOf("muzica", "muzică", "music", "musica")
-        return try {
+        try {
             val uri = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
             var best = 0
             var chosen: android.net.Uri? = null
@@ -52,9 +52,12 @@ internal object JarvisCommunication {
                     if (best == 3) break
                 }
             }
-            val track = chosen ?: return "No matching local track found."
-            context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(track, mime).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION))
+            val track = chosen ?: return@withContext "No matching local track found."
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(track, mime).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION))
+            }
             "Opened local track: $title. Playback not verified."
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e
         } catch (_: SecurityException) {
             "Grant music access in Android app permissions."
         } catch (_: Exception) {
