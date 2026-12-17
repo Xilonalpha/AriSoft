@@ -8,12 +8,24 @@ internal class NeuralRecognitionBridge(
     private val onUtteranceFinished: () -> Unit = {}
 ) : AutoCloseable {
     private var active: PcmRecognitionSession? = null
+    private var prepared: StreamingPcmRecognizer? = null
+
+    fun prepare() {
+        check(prepared == null && active == null)
+        val recognizer = factory()
+        try {
+            if (recognizer is SherpaPcmRecognizer) recognizer.prepare(languageTag)
+            prepared = recognizer
+        } catch (e: Throwable) { recognizer.close(); throw e }
+    }
     private var samplesSeen = 0
     private val maxSamples = 16000 * 30
 
     fun onPreRoll(samples: ShortArray) {
-        close()
-        val session = PcmRecognitionSession(factory())
+        active?.close()
+        val recognizer = prepared ?: factory()
+        prepared = null
+        val session = PcmRecognitionSession(recognizer)
         active = session
         samplesSeen = samples.size
         try {
@@ -42,6 +54,10 @@ internal class NeuralRecognitionBridge(
     override fun close() {
         val session = active
         active = null
-        session?.close()
+        try { session?.close() } finally {
+            val idle = prepared
+            prepared = null
+            idle?.close()
+        }
     }
 }
