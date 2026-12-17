@@ -34,7 +34,8 @@ class VoiceAssistantEngine(
     private val context: Context,
     private val onWakeWordDetected: () -> Unit,
     private val onCommandRecognized: (String) -> Unit,
-    private val onBargeIn: () -> Unit = {}
+    private val onBargeIn: () -> Unit = {},
+    private val onStreamingBargeIn: () -> Unit = {}
 ) {
     var wakePhrase: String = com.arisoft.companion.WakePhrase.DEFAULT
         set(value) {
@@ -71,12 +72,14 @@ class VoiceAssistantEngine(
         if (isEnabled && isPausedForTtsSpeaking) onBargeIn()
     }, onFailure = { error ->
         _statusNote.value = "Barge-in indisponibil: ${error.message}"
+        if (isEnabled) triggerImmediateCommandListening()
     }, onTranscript = { text ->
         if (isEnabled && isPausedForTtsSpeaking) {
             onBargeIn()
             handleRecognizedPhrase(text, forceDirectCommand = true)
         }
-    }, onPartial = { text -> if (isEnabled && isPausedForTtsSpeaking) _partialTranscript.value = text })
+    }, onPartial = { text -> if (isEnabled && isPausedForTtsSpeaking) _partialTranscript.value = text },
+        onStreamingStarted = { if (isEnabled) onStreamingBargeIn() })
 
     private val _state = MutableStateFlow(VoiceAssistantState.OFF)
     val state: StateFlow<VoiceAssistantState> = _state.asStateFlow()
@@ -140,6 +143,7 @@ class VoiceAssistantEngine(
 
     // ── Forțează intrarea directă în modul de ascultare comandă ────
     fun triggerImmediateCommandListening() {
+        if (bargeIn.isStreamingInterruption) return
         mainHandler.removeCallbacksAndMessages(null)
         if (!isEnabled) {
             isEnabled = true
@@ -170,6 +174,7 @@ class VoiceAssistantEngine(
 
     // ── Reia ascultarea automat DOAR după ce AriSoft a terminat complet de vorbit ──
     fun onAriSoftSpeakingFinished() {
+        if (bargeIn.isStreamingInterruption) return
         isPausedForTtsSpeaking = false
         mainHandler.removeCallbacksAndMessages(null)
         mainHandler.post {
