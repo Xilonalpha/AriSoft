@@ -284,14 +284,14 @@ fun AgentTaskCard(task: AgentTask) {
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
                     .background(AriSoftBlack)
-                    .border(1.dp, AriSoftGreen.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
+                    .border(1.dp, statusColor.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
                     .padding(12.dp)
             ) {
                 Column {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.CheckCircle, contentDescription = null, tint = AriSoftGreen, modifier = Modifier.size(16.dp))
+                        Icon(if (task.status == TaskStatus.COMPLETED) Icons.Default.CheckCircle else Icons.Default.Info, contentDescription = null, tint = statusColor, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Rezultat Final Consolidat", color = AriSoftGreen, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        Text(if (task.status == TaskStatus.COMPLETED) "Rezultat Final Consolidat" else "Rezultat nefinalizat", color = statusColor, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     }
                     Spacer(Modifier.height(6.dp))
                     FormattedMessageText(content = task.finalResult, isUser = false)
