@@ -71,7 +71,12 @@ class VoiceAssistantEngine(
         if (isEnabled && isPausedForTtsSpeaking) onBargeIn()
     }, onFailure = { error ->
         _statusNote.value = "Barge-in indisponibil: ${error.message}"
-    })
+    }, onTranscript = { text ->
+        if (isEnabled && isPausedForTtsSpeaking) {
+            onBargeIn()
+            handleRecognizedPhrase(text, forceDirectCommand = true)
+        }
+    }, onPartial = { text -> if (isEnabled && isPausedForTtsSpeaking) _partialTranscript.value = text })
 
     private val _state = MutableStateFlow(VoiceAssistantState.OFF)
     val state: StateFlow<VoiceAssistantState> = _state.asStateFlow()
@@ -159,7 +164,7 @@ class VoiceAssistantEngine(
         mainHandler.removeCallbacksAndMessages(null)
         mainHandler.post {
             stopInternalRecognizer()
-            if (isEnabled && isPausedForTtsSpeaking && neuralBargeInEnabled) bargeIn.arm()
+            if (isEnabled && isPausedForTtsSpeaking && neuralBargeInEnabled) bargeIn.arm(speechLanguageTag ?: Locale.getDefault().toLanguageTag())
         }
     }
 
