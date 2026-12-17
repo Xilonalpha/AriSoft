@@ -538,6 +538,11 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
      */
     private suspend fun tryExecuteChatOperationalTool(content: String): Pair<String, String?>? {
         val trimmed = content.trim()
+        // 3. MESAJE PE WHATSAPP ("scrie pe whatsapp lui Andrei: ...", "trimite mesaj pe whatsapp...")
+        com.arisoft.companion.engines.JarvisCommunication.whatsapp(trimmed)?.let { message ->
+            return osOrchestratorEngine.sendWhatsAppMessage(message.recipient, message.body, send = Regex("^(trimite|send|invia)(?:-i)? ", RegexOption.IGNORE_CASE).containsMatchIn(trimmed)) to null
+        }
+
         osOrchestratorEngine.openCommunication(trimmed)?.let { return it to null }
         com.arisoft.companion.engines.JarvisCommunication.localMusic(getApplication<android.app.Application>(), trimmed)?.let { return it to null }
         com.arisoft.companion.engines.JarvisDeviceCommands(getApplication<android.app.Application>()).execute(trimmed)?.let { return it to null }
@@ -600,15 +605,8 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
             return status to null
         }
 
-        // 3. MESAJE PE WHATSAPP ("scrie pe whatsapp lui Andrei: ...", "trimite mesaj pe whatsapp...")
-        com.arisoft.companion.engines.JarvisCommunication.whatsapp(trimmed)?.let { message ->
-            return osOrchestratorEngine.sendWhatsAppMessage(message.recipient, message.body, send = Regex("^(trimite|send|invia)(?:-i)? ", RegexOption.IGNORE_CASE).containsMatchIn(trimmed)) to null
-        }
-
         // 4. YOUTUBE & MUZICĂ PE YOUTUBE ("deschide youtube și pune...", "pune pe youtube...", "pune muzică...")
-        if (lower.contains("youtube") ||
-            (lower.contains("pune") && (lower.contains("muzic") || lower.contains("melodi") || lower.contains("piesa") || lower.contains("cântec")))
-        ) {
+        if (Regex("^(deschide|pornește|porneste|lansează|lanseaza|pune|redă|reda|play|open|riproduci|apri|caută|cauta)\\s+", RegexOption.IGNORE_CASE).containsMatchIn(trimmed) && (lower.contains("youtube") || lower.contains("muzic") || lower.contains("melodi") || lower.contains("piesa") || lower.contains("cântec"))) {
             val query = trimmed
                 .replace(Regex("(?i)^(deschide|pornește|porneste|lansează|lanseaza)?\\s*(youtube|pe youtube)?\\s*(și|si)?\\s*(pune|caută|cauta|redă|reda|ascultă|asculta)?\\s*(muzică|muzica|melodia|piesa|cântecul|cantecul)?\\s*"), "")
                 .replace(Regex("(?i)\\s*pe youtube$"), "")
