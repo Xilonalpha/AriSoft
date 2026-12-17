@@ -46,6 +46,7 @@ internal class BargeInController(
                     }
                 }
             },
+            onPrepare = { bridge?.prepare() },
             onSpeechPreRoll = bridge?.let { it::onPreRoll },
             onLiveSpeechFrame = bridge?.let { it::onLiveFrame },
             requireEchoCancellation = true,
