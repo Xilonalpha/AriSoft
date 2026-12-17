@@ -35,6 +35,7 @@ internal object StreamingModelInstaller {
             val model = File(staging, "en")
             check(model.mkdirs())
             try {
+                val hashes = linkedMapOf<String, String>()
                 for ((name, remote) in files) {
                     coroutineContext.ensureActive()
                     progress("Downloading $name")
@@ -47,6 +48,7 @@ internal object StreamingModelInstaller {
                         val limit = if (name == "tokens.txt") 4L * 1024 * 1024 else 160L * 1024 * 1024
                         check(expected <= limit)
                         var total = 0L
+                        val digest = MessageDigest.getInstance("SHA-256")
                         connection.inputStream.use { input ->
                             File(model, name).outputStream().use { output ->
                                 val buffer = ByteArray(65536)
@@ -56,13 +58,16 @@ internal object StreamingModelInstaller {
                                     if (n < 0) break
                                     total += n
                                     check(total <= limit)
+                                    digest.update(buffer, 0, n)
                                     output.write(buffer, 0, n)
                                 }
                             }
                         }
                         check(total > 0 && (expected < 0 || total == expected)) { "Incomplete download" }
+                        hashes[name] = digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
                     } finally { connection.disconnect() }
                 }
+                File(model, "SHA256SUMS").writeText(hashes.entries.joinToString("\n") { "${it.value}  ${it.key}" } + "\n")
                 progress("Validating native model")
                 SherpaPcmRecognizer(staging).use { it.start("en", 16000); it.acceptPcm(ShortArray(16000)); it.finish() }
                 coroutineContext.ensureActive()
