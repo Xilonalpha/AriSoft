@@ -8,7 +8,9 @@ import android.os.Looper
 internal class BargeInController(
     private val context: Context,
     private val onInterrupted: () -> Unit,
-    private val onFailure: (Exception) -> Unit
+    private val onFailure: (Exception) -> Unit,
+    private val onTranscript: (String) -> Unit = {},
+    private val onPartial: (String) -> Unit = {}
 ) {
     private val main = Handler(Looper.getMainLooper())
     private var capture: NeuralCaptureSession? = null
@@ -16,37 +18,47 @@ internal class BargeInController(
     private var failure: Exception? = null
     private val completions = mutableListOf<() -> Unit>()
 
-    fun arm(): Boolean {
+    fun arm(languageTag: String? = null): Boolean {
         check(Looper.myLooper() == Looper.getMainLooper())
         if (capture != null) return false
         interrupted = false
         failure = null
         completions.clear()
+        var transcript = ""
+        val root = java.io.File(context.filesDir, "streaming-asr")
+        val bridge = languageTag?.takeIf { SherpaPcmRecognizer.modelFiles(root, it) != null }?.let { tag ->
+            NeuralRecognitionBridge({ SherpaPcmRecognizer(root) { text -> main.post { onPartial(text) } } }, { text -> transcript = text }, tag)
+        }
         val session = NeuralCaptureSession(
             context,
             onProbability = {},
             onFailure = { error -> main.post { failure = error } },
             onSpeechEvent = { event ->
+                bridge?.onSpeechEvent(event)
+                if (event == SpeechActivityGate.Event.END && bridge != null) main.post { capture?.close() }
                 if (event == SpeechActivityGate.Event.START) main.post {
                     if (capture != null && completions.isEmpty() && !interrupted) {
                         interrupted = true
-                        capture?.close()
+                        if (bridge == null) capture?.close()
                     }
                 }
             },
+            onSpeechPreRoll = bridge?.let { it::onPreRoll },
+            onLiveSpeechFrame = bridge?.let { it::onLiveFrame },
             requireEchoCancellation = true,
             onClosed = {
-                main.post {
+                try { bridge?.close() } finally { main.post {
                     capture = null
-                    val done = completion
-                    completion = null
+                    val done = completions.toList()
+                    completions.clear()
                     val error = failure
                     when {
                         done.isNotEmpty() -> done.forEach { it() }
                         error != null -> onFailure(error)
+                        interrupted && transcript.isNotBlank() -> onTranscript(transcript)
                         interrupted -> onInterrupted()
                     }
-                }
+                } }
             }
         )
         capture = session
