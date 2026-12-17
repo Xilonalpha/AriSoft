@@ -10,6 +10,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
+import com.arisoft.companion.engines.StreamingModelInstaller
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -241,6 +244,33 @@ fun SettingsScreen(state: AriSoftUiState, onIntent: (AriSoftIntent) -> Unit) {
                     bargeEnabled = it
                     voicePrefs.edit().putBoolean("neural_barge_in", it).apply()
                 })
+            }
+        }
+
+        val modelScope = rememberCoroutineScope()
+        var modelBusy by remember { mutableStateOf(false) }
+        var modelStatus by remember { mutableStateOf(if (StreamingModelInstaller.installed(voiceContext)) "English model files installed" else "English model not installed") }
+        var modelJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+        SettingsCard(title = "Offline streaming ASR") {
+            Text("English Zipformer • local recognition. Other languages use Android recognition unless a compatible local model is installed.")
+            Text(modelStatus)
+            Button(enabled = !modelBusy, onClick = {
+                modelBusy = true
+                modelJob = modelScope.launch {
+                    try {
+                        StreamingModelInstaller.installEnglish(voiceContext.applicationContext) { status -> modelStatus = status }
+                        modelStatus = "English model installed"
+                    } catch (e: CancellationException) {
+                        modelStatus = "Installation cancelled"
+                        throw e
+                    } catch (e: Exception) {
+                        modelStatus = "Installation failed: ${e.message}"
+                    } finally { modelBusy = false }
+                }
+            }) { Text("Install English model") }
+            if (modelBusy) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                TextButton(onClick = { modelJob?.cancel() }) { Text("Cancel download") }
             }
         }
 
