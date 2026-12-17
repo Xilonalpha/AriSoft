@@ -12,9 +12,8 @@ internal class SherpaPcmRecognizer(
     private var online: OnlineRecognizer? = null
     private var stream: OnlineStream? = null
     private var partial = ""
-    override fun start(languageTag: String, sampleRateHz: Int) {
+    fun prepare(languageTag: String) {
         check(online == null)
-        require(sampleRateHz == 16000)
         val files = modelFiles(directory, languageTag) ?: error("No local streaming model for $languageTag")
         verifyManifest(files)
         val (encoder, decoder, joiner, tokens) = files
@@ -27,6 +26,13 @@ internal class SherpaPcmRecognizer(
             enableEndpoint = false
         ))
         online = recognizer
+    }
+    override fun start(languageTag: String, sampleRateHz: Int) {
+        require(sampleRateHz == 16000)
+        check(stream == null)
+        if (online == null) prepare(languageTag)
+        val recognizer = checkNotNull(online)
+        partial = ""
         try { stream = recognizer.createStream() } catch (e: Throwable) { close(); throw e }
     }
     override fun acceptPcm(samples: ShortArray) {
