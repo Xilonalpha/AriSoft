@@ -35,7 +35,8 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
         context = app,
         onWakeWordDetected = { handleHandsFreeWakeWord() },
         onCommandRecognized = { cmd -> executeHandsFreeVoiceCommand(cmd) },
-        onBargeIn = { interruptForVoiceCommand() }
+        onBargeIn = { interruptForVoiceCommand() },
+        onStreamingBargeIn = { interruptForVoiceCommand(resumeRecognizer = false) }
     )
     val ttsEngine = AriSoftTtsEngine(
         context = app,
@@ -1398,13 +1399,13 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun interruptForVoiceCommand() {
+    private fun interruptForVoiceCommand(resumeRecognizer: Boolean = true) {
         if (!voiceEngine.isEnabled || !ttsEngine.isSpeaking.value) return
         chatJob?.cancel()
         voiceCommandJob?.cancel()
         ttsEngine.stop()
         _state.update { it.copy(isLoading = false, streamingText = "") }
-        voiceEngine.triggerImmediateCommandListening()
+        if (resumeRecognizer) voiceEngine.triggerImmediateCommandListening()
     }
 
     private fun stopAudioPlayback() {
