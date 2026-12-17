@@ -392,7 +392,7 @@ class OfflineLlmEngine(private val context: Context) {
                 check(!closed) { "Runtime închis" }
                 check(out.isNotBlank()) { "Modelul nu a generat text" }
                 _tokensPerSecond.value = runtime.lastPerf()?.evalTokPerSec?.toFloat() ?: 0f
-                Result.success("[Local GGUF: ${loadedId}]\n${out.toString().trim()}")
+                Result.success(if (background) out.toString().trim() else "[Local GGUF: ${loadedId}]\n${out.toString().trim()}")
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { Result.failure(e) }
             catch (e: LinkageError) { Result.failure(e) }
