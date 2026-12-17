@@ -16,6 +16,7 @@ internal class BargeInController(
     private val main = Handler(Looper.getMainLooper())
     private var capture: NeuralCaptureSession? = null
     private var interrupted = false
+    private var streaming = false
     private var failure: Exception? = null
     private val completions = mutableListOf<() -> Unit>()
 
@@ -30,6 +31,7 @@ internal class BargeInController(
         val bridge = languageTag?.takeIf { SherpaPcmRecognizer.modelFiles(root, it) != null }?.let { tag ->
             NeuralRecognitionBridge({ SherpaPcmRecognizer(root) { text -> main.post { onPartial(text) } } }, { text -> transcript = text; main.post { capture?.close() } }, tag)
         }
+        streaming = bridge != null
         val session = NeuralCaptureSession(
             context,
             onProbability = {},
@@ -50,6 +52,7 @@ internal class BargeInController(
             onClosed = {
                 try { bridge?.close() } finally { main.post {
                     capture = null
+                    streaming = false
                     val done = completions.toList()
                     completions.clear()
                     val error = failure
@@ -67,7 +70,7 @@ internal class BargeInController(
         return true
     }
 
-    val isStreamingInterruption: Boolean get() = capture != null && interrupted && completions.isEmpty()
+    val isStreamingInterruption: Boolean get() = capture != null && streaming && interrupted && completions.isEmpty()
 
     /** Completion runs only after native capture has released its microphone. */
     fun disarm(afterRelease: () -> Unit = {}) {
