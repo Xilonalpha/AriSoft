@@ -24,7 +24,7 @@ class AgentMissionService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == "STOP_MISSION") {
-            mission?.cancel()
+            if (mission?.isActive == true) mission?.cancel() else stopSelf(startId)
             return START_NOT_STICKY
         }
         if (mission?.isActive == true) return START_NOT_STICKY
@@ -42,6 +42,8 @@ class AgentMissionService : Service() {
         _checkpoint.value = null
         _active.value = true
         mission = scope.launch {
+            var task = AgentTask(goal = goal, status = TaskStatus.THINKING)
+            try {
             val repo = AriSoftRepository(application)
             val mistral = MistralApiService()
             val anthropic = AnthropicApiService()
@@ -49,7 +51,6 @@ class AgentMissionService : Service() {
             val engine = AutonomousAgentEngine(mistral, anthropic) { prompt, system ->
                 offline.generateForAgent(prompt, system)
             }
-            var task = AgentTask(goal = goal, status = TaskStatus.THINKING)
             suspend fun checkpoint() {
                 repo.saveAgentTask(task)
                 _checkpoint.value = task
@@ -91,6 +92,10 @@ class AgentMissionService : Service() {
             } catch (e: Exception) {
                 task = task.copy(status = TaskStatus.FAILED, finalResult = "Mission failed: ${e.message}")
                 checkpoint()
+            }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                _checkpoint.value = task.copy(status = TaskStatus.FAILED, finalResult = "Mission infrastructure failed: ${e.message}")
             } finally {
                 // The application owns the shared runtime; the UI may still use it.
                 _active.value = false
