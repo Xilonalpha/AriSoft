@@ -10,7 +10,8 @@ internal class BargeInController(
     private val onInterrupted: () -> Unit,
     private val onFailure: (Exception) -> Unit,
     private val onTranscript: (String) -> Unit = {},
-    private val onPartial: (String) -> Unit = {}
+    private val onPartial: (String) -> Unit = {},
+    private val onStreamingStarted: () -> Unit = {}
 ) {
     private val main = Handler(Looper.getMainLooper())
     private var capture: NeuralCaptureSession? = null
@@ -27,7 +28,7 @@ internal class BargeInController(
         var transcript = ""
         val root = java.io.File(context.filesDir, "streaming-asr")
         val bridge = languageTag?.takeIf { SherpaPcmRecognizer.modelFiles(root, it) != null }?.let { tag ->
-            NeuralRecognitionBridge({ SherpaPcmRecognizer(root) { text -> main.post { onPartial(text) } } }, { text -> transcript = text }, tag)
+            NeuralRecognitionBridge({ SherpaPcmRecognizer(root) { text -> main.post { onPartial(text) } } }, { text -> transcript = text; main.post { capture?.close() } }, tag)
         }
         val session = NeuralCaptureSession(
             context,
@@ -39,7 +40,7 @@ internal class BargeInController(
                 if (event == SpeechActivityGate.Event.START) main.post {
                     if (capture != null && completions.isEmpty() && !interrupted) {
                         interrupted = true
-                        if (bridge == null) capture?.close()
+                        if (bridge == null) capture?.close() else onStreamingStarted()
                     }
                 }
             },
@@ -65,6 +66,8 @@ internal class BargeInController(
         session.start()
         return true
     }
+
+    val isStreamingInterruption: Boolean get() = capture != null && interrupted && completions.isEmpty()
 
     /** Completion runs only after native capture has released its microphone. */
     fun disarm(afterRelease: () -> Unit = {}) {
