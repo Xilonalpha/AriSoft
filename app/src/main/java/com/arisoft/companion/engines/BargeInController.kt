@@ -29,7 +29,7 @@ internal class BargeInController(
         var transcript = ""
         val root = java.io.File(context.filesDir, "streaming-asr")
         val bridge = languageTag?.takeIf { SherpaPcmRecognizer.modelFiles(root, it) != null }?.let { tag ->
-            NeuralRecognitionBridge({ SherpaPcmRecognizer(root) { text -> main.post { onPartial(text) } } }, { text -> transcript = text; main.post { capture?.close() } }, tag)
+            NeuralRecognitionBridge({ SherpaPcmRecognizer(root) { text -> main.post { onPartial(text) } } }, { text -> transcript = text }, tag, onUtteranceFinished = { main.post { capture?.close() } })
         }
         streaming = bridge != null
         val session = NeuralCaptureSession(
