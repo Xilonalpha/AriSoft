@@ -68,6 +68,7 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         voiceEngine.wakePhrase = savedWakePhrase
+        _state.update { it.copy(offlineBargeInTranscriptionEnabled = voiceEngine.offlineBargeInTranscriptionEnabled) }
         val cloudModels = app.getSharedPreferences("arisoft_cloud_models", android.content.Context.MODE_PRIVATE)
         AnthropicApiService.selectedModelId = cloudModels.getString("claude", null)?.takeIf { it.isNotBlank() } ?: AiEngine.CLAUDE.modelId
         MistralApiService.selectedModelId = cloudModels.getString("mistral", null)?.takeIf { it.isNotBlank() } ?: AiEngine.MISTRAL.modelId
@@ -340,6 +341,10 @@ class AriSoftViewModel(app: Application) : AndroidViewModel(app) {
 
             // ── Siri-Style Hands-Free Voice Assistant Intents ──────
             is AriSoftIntent.ToggleVoiceAssistant -> toggleVoiceAssistant(intent.enabled)
+            is AriSoftIntent.ToggleOfflineBargeInTranscription -> {
+                voiceEngine.offlineBargeInTranscriptionEnabled = intent.enabled
+                _state.update { it.copy(offlineBargeInTranscriptionEnabled = intent.enabled) }
+            }
             is AriSoftIntent.SetWakePhrase -> {
                 val phrase = WakePhrase.normalize(intent.phrase)
                 if (WakePhrase.valid(phrase)) {
