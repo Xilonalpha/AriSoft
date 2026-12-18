@@ -75,7 +75,8 @@ class VoiceAssistantEngine(
         }
     }, onFailure = { error ->
         _statusNote.value = "Barge-in indisponibil: ${error.message}"
-        if (isEnabled) triggerImmediateCommandListening()
+        // Capture failure is not evidence of user speech. Keep TTS uninterrupted;
+        // the normal TTS completion callback restores Android recognition.
     }, onTranscript = { text ->
         if (isEnabled && isPausedForTtsSpeaking) {
             onBargeIn()
