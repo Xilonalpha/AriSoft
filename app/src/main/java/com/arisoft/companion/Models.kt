@@ -372,6 +372,7 @@ data class AriSoftUiState(
     val voiceAssistantEnabled: Boolean = false,
     val voiceRequireWakeWord: Boolean = true,
     val voiceWakePhrase: String = WakePhrase.DEFAULT,
+    val offlineBargeInTranscriptionEnabled: Boolean = false,
     val voiceState: VoiceAssistantState = VoiceAssistantState.OFF,
     val voicePartialTranscript: String = "",
     val voiceLastCommand: String = "",
@@ -506,6 +507,7 @@ sealed class AriSoftIntent {
     // Hands-Free Siri Voice Assistant ("Hei AriSoft") & Android TextToSpeech (TTS)
     data class ToggleVoiceAssistant(val enabled: Boolean) : AriSoftIntent()
     data class SetWakePhrase(val phrase: String) : AriSoftIntent()
+    data class ToggleOfflineBargeInTranscription(val enabled: Boolean) : AriSoftIntent()
     data class ToggleWakeWordRequirement(val requireWakeWord: Boolean) : AriSoftIntent()
     data class ToggleVoiceOverlay(val show: Boolean) : AriSoftIntent()
     data object TriggerDirectVoiceListen : AriSoftIntent()
