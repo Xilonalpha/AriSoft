@@ -31,6 +31,7 @@ internal class BargeInController(
         val bridge = languageTag?.takeIf { SherpaPcmRecognizer.modelFiles(root, it) != null }?.let { tag ->
             NeuralRecognitionBridge({ SherpaPcmRecognizer(root) { text -> main.post { onPartial(text) } } }, { text -> transcript = text }, tag, onUtteranceFinished = { main.post { capture?.close() } })
         }
+        // Missing optional models must not disable the existing VAD interruption path.
         streaming = bridge != null
         val session = NeuralCaptureSession(
             context,
@@ -59,7 +60,11 @@ internal class BargeInController(
                     val error = failure
                     when {
                         done.isNotEmpty() -> done.forEach { it() }
-                        error != null -> onFailure(error)
+                        error != null -> {
+                            onFailure(error)
+                            // If speech already interrupted playback, recover via Android ASR.
+                            if (interrupted) onInterrupted()
+                        }
                         interrupted && transcript.isNotBlank() -> onTranscript(transcript)
                         interrupted -> onInterrupted()
                     }
