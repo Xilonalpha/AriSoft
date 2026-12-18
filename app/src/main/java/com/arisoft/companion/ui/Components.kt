@@ -742,6 +742,17 @@ fun SiriVoiceOverlay(
 
                 Spacer(Modifier.height(10.dp))
 
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Transcriere offline la întrerupere")
+                        Text("Sherpa-ONNX, dacă modelul local este instalat. Motorul Android rămâne principal.")
+                    }
+                    androidx.compose.material3.Switch(
+                        checked = state.offlineBargeInTranscriptionEnabled,
+                        onCheckedChange = { onIntent(AriSoftIntent.ToggleOfflineBargeInTranscription(it)) }
+                    )
+                }
+
                 var wakeDraft by remember(state.voiceWakePhrase) { mutableStateOf(state.voiceWakePhrase) }
                 val wakeValid = com.arisoft.companion.WakePhrase.valid(wakeDraft)
                 OutlinedTextField(
