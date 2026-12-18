@@ -59,7 +59,7 @@ jobs:
                   for lib in ("libonnxruntime.so", "libonnxruntime4j_jni.so", "libsherpa-onnx-jni.so"):
                       path = base + lib
                       assert names.count(path) == 1, f"{apk}: missing or duplicate {path}"
-                      assert z.read(path)[:4] == b"\\x7fELF", f"Invalid ELF: {path}"
+                      assert z.read(path)[:4] == bytes.fromhex("7f454c46"), f"Invalid ELF: {path}"
                   print("Native packaging verified:", apk)
           PY
       - uses: actions/upload-artifact@v4
