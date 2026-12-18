@@ -54,6 +54,13 @@ class VoiceAssistantEngine(
             voicePreferences.edit().putBoolean("neural_barge_in", value).apply()
             if (!value) mainHandler.post { bargeIn.disarm() }
         }
+    /** Opt-in local transcription during TTS interruption; Android ASR stays primary. */
+    var offlineBargeInTranscriptionEnabled: Boolean
+        get() = voicePreferences.getBoolean("offline_barge_in_transcription", false)
+        set(value) {
+            voicePreferences.edit().putBoolean("offline_barge_in_transcription", value).apply()
+        }
+
     var speechLanguageTag: String?
         get() = voicePreferences.getString("speech_language", null)
         set(value) {
@@ -172,7 +179,7 @@ class VoiceAssistantEngine(
         mainHandler.removeCallbacksAndMessages(null)
         mainHandler.post {
             stopInternalRecognizer()
-            if (isEnabled && isPausedForTtsSpeaking && neuralBargeInEnabled) bargeIn.arm(speechLanguageTag ?: Locale.getDefault().toLanguageTag())
+            if (isEnabled && isPausedForTtsSpeaking && neuralBargeInEnabled) bargeIn.arm(if (offlineBargeInTranscriptionEnabled) speechLanguageTag ?: Locale.getDefault().toLanguageTag() else null)
         }
     }
 
