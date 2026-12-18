@@ -29,7 +29,8 @@ internal object StreamingModelInstaller {
             val root = File(context.filesDir, "streaming-asr").apply { mkdirs() }
             val target = File(root, "en")
             if (installed(context)) return@withContext
-            check(!target.exists()) { "Incomplete existing model directory; remove it before reinstalling" }
+            // Keep an incomplete previous installation until the replacement passes native validation.
+            val backup = File(root, ".backup-" + java.util.UUID.randomUUID())
             check(root.usableSpace > 200L * 1024 * 1024) { "Insufficient storage" }
             val staging = File(root, ".install-" + java.util.UUID.randomUUID())
             val model = File(staging, "en")
@@ -71,7 +72,12 @@ internal object StreamingModelInstaller {
                 progress("Validating native model")
                 SherpaPcmRecognizer(staging).use { it.start("en", 16000); it.acceptPcm(ShortArray(16000)); it.finish() }
                 coroutineContext.ensureActive()
-                check(model.renameTo(target)) { "Cannot publish model" }
+                if (target.exists()) check(target.renameTo(backup)) { "Cannot preserve previous model" }
+                if (!model.renameTo(target)) {
+                    if (backup.exists()) check(backup.renameTo(target)) { "Cannot restore previous model: ${backup.name}" }
+                    error("Cannot publish model")
+                }
+                backup.deleteRecursively()
                 progress("English model installed")
             } finally { staging.deleteRecursively() }
         }
